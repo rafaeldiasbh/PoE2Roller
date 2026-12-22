@@ -137,7 +137,12 @@ def orb_stack(text):
 # ---- where settings and logs live ----
 def _data_dir():
     """Packaged as an .exe the program runs from a temporary folder, so files go in %APPDATA%.
-    As a plain script they stay next to the script."""
+    As a plain script they stay next to the script. ROLLS_OF_EXILE_DATA overrides both (the tests use it so
+    they never touch real settings or each other's)."""
+    forced = os.environ.get("ROLLS_OF_EXILE_DATA")
+    if forced:
+        os.makedirs(forced, exist_ok=True)
+        return forced
     if getattr(sys, "frozen", False):
         base = (os.path.expanduser("~/Library/Application Support") if sys.platform == "darwin"
                 else os.environ.get("APPDATA") or os.path.expanduser("~"))
@@ -250,9 +255,11 @@ DEFAULTS = {
     "est_chaos_tier": "Orb",         # Chaos Orb, Greater (mods level 35+) or Perfect (50+)
     "chaos_per_div": "11.9",         # poe.ninja, Dec 2026; "Get live prices" updates them
     "ex_per_chaos": "33.4",
-    "league": "",
-    "league_manual": False,          # True once the user picks a league; otherwise follow poe.ninja's current one
+    "league": "",                    # the league name last priced in (follows the Softcore / Hardcore choice)
+    "league_mode": "",               # "Softcore" or "Hardcore": the current league or its HC twin (2026-12-22)
+    "league_manual": False,          # older versions' hand-picked league; only read once to set league_mode
     "orb_prices": "{}",              # poe.ninja prices in Divine Orbs, by lowercase currency name (JSON)
+    "prices_league": "",             # league the rates and orb prices above came from ("" = built-in softcore)
     # Transmute & Augment
     "ta_mode": "inventory",          # single, inventory, stash, quad
     "ta_trans_x": 0, "ta_trans_y": 0,           # stack 1 (the only one for One item and Inventory)
@@ -1440,6 +1447,9 @@ class App(tk.Tk):
         self._load_config()
         self.clog = CL.CraftLog(DATA_DIR, enabled=bool(self.vars["craft_log"].get()))
         self.book = PR.PriceBook(os.path.join(DATA_DIR, "prices_cache.json"))
+        if self.book.league and self.book.league != self._league_guess():
+            self.book.clear()             # cached for the other league (Softcore / Hardcore): not today's prices
+        self.league_offer, self._league_no = None, set()      # a whisper from the other league offers a switch
         self.translator = None            # set when the game runs in another language (poe2_lang)
         self.trade_client, self._trade_index = None, None
         self.shop_state = SH.ShopState(DATA_DIR)
@@ -1606,6 +1616,12 @@ class App(tk.Tk):
                 pass
         self.targets = self.targets[:3]
         self.ta_targets = self._load_targets(saved_ta)
+        if self.vars["league_mode"].get() not in AX.LEAGUE_MODES:       # older versions: map the saved league
+            self.vars["league_mode"].set(AX.league_mode_of(self.vars["league"].get()))
+        if not self.vars["prices_league"].get():          # older versions fetched rates with the league name
+            self.vars["prices_league"].set(self.vars["league"].get())
+        if not self._prices_ok():
+            self.vars["orb_prices"].set("{}")             # the other league's orb prices: unknown until fetched
 
     def _load_targets(self, saved):
         out = []
@@ -2214,7 +2230,7 @@ class App(tk.Tk):
         pb.pack(side="right", padx=(0, 8))
         Tooltip(pb, "Opens a search for items like this one on the official trade site in your browser: same base, "
                     "each stat at least the % below of this item's roll, cheapest first. Nothing is bought or "
-                    "listed. Uses the league from the Craft planner prices (poe.ninja's current league).")
+                    "listed. Uses the league picked in Settings (Softcore or Hardcore).")
         sp = ttk.Spinbox(bar, textvariable=self.vars["trade_pct"], from_=50, to=100, increment=5, width=4)
         sp.pack(side="right", padx=(0, 4))
         ttk.Label(bar, text="Stats at least %", style="Muted.TLabel").pack(side="right", padx=(14, 6))
@@ -2459,7 +2475,6 @@ class App(tk.Tk):
         texts = [t for t in texts if "Rarity:" in (t or "")]
         if not texts:
             return
-        league = (self.vars["league"].get() or "").strip()
         pct = self._num("trade_pct", 50, 100)
         cache = os.path.join(DATA_DIR, "trade_stats.json")
         self._trade_note("Preparing the trade search...", MUTED)
@@ -2467,12 +2482,7 @@ class App(tk.Tk):
         def work():
             try:
                 index = TR.StatIndex(TR.load_stats(cache))
-                lg = league
-                if not self.vars["league_manual"].get():
-                    try:
-                        lg = AX.pick_league(league, AX.fetch_leagues())
-                    except Exception:
-                        pass
+                lg = self._league_now()
                 for i, text in enumerate(texts):
                     if i:
                         time.sleep(self.PRICE_GAP_S)
@@ -2776,14 +2786,136 @@ class App(tk.Tk):
             self._trade_index = TR.StatIndex(TR.load_stats(os.path.join(DATA_DIR, "trade_stats.json")))
         return self._trade_index, self.trade_client
 
+    def _hc(self):
+        return self.vars["league_mode"].get() == "Hardcore"
+
+    def _prices_ok(self):
+        """The rates and orb prices in the settings are for this kind of league (Softcore / Hardcore)."""
+        return AX.is_hc(self.vars["prices_league"].get()) == self._hc()
+
+    def _take_prices(self, lg, prices, cpd=None, epc=None):
+        """Store a poe.ninja answer for league lg, unless the player switched league while it was on the way
+        (then it is dropped: another league's prices never land here). True when stored."""
+        if AX.is_hc(lg) != self._hc():
+            return False
+        self.vars["league"].set(lg)
+        if cpd and epc:
+            self.vars["chaos_per_div"].set(f"{cpd:.2f}")
+            self.vars["ex_per_chaos"].set(f"{epc:.2f}")
+            self.vars["prices_league"].set(lg)
+        if prices:
+            self.vars["orb_prices"].set(json.dumps(prices))
+        self._league_show()
+        return True
+
+    def _league_guess(self):
+        """The league to price in without asking poe.ninja (the saved name, "HC " added or taken off)."""
+        return AX.pick_league(self.vars["league"].get(), [], self._hc())
+
     def _league_now(self):
-        league = (self.vars["league"].get() or "").strip()
-        if not self.vars["league_manual"].get():
+        """The current league (or its HC twin) from poe.ninja's list; offline, the guess. Background threads."""
+        try:
+            return AX.pick_league(self.vars["league"].get(), AX.fetch_leagues(), self._hc())
+        except Exception:
+            return self._league_guess()
+
+    def _league_changed(self, *_):
+        """Softcore / Hardcore picked: forget the other league's prices and fetch this one's."""
+        if self.vars["league_mode"].get() not in AX.LEAGUE_MODES:
+            self.vars["league_mode"].set("Softcore")
+        guess = self._league_guess()
+        if guess != self.book.league:
+            self.book.clear()
+        if not self._prices_ok():
+            self.vars["orb_prices"].set("{}")       # the other league's orb prices: unknown until fetched
+        if getattr(self, "nw_uniques", None):
+            self.nw_uniques.clear()                 # unique prices from the other league
+        self.vars["league"].set(guess)
+        self.league_offer = None
+        self._save_config(quiet=True)
+        self._league_show("Fetching prices from poe.ninja...", MUTED)
+
+        def work():
             try:
-                league = AX.pick_league(league, AX.fetch_leagues())
+                leagues = AX.fetch_leagues()
+                lg = AX.pick_league(guess, leagues, self._hc())
+                self.book.refresh(lg, force=True)
+                prices = AX.fetch_prices(lg)
+                c, d, e = prices.get("chaos orb"), prices.get("divine orb"), prices.get("exalted orb")
+
+                def done():
+                    if not self._take_prices(lg, prices, d / c if (c and d) else None, c / e if (c and e) else None):
+                        return                               # switched again meanwhile
+                    self._save_config(quiet=True)
+                    if self._prices_ok():
+                        self._league_show(f"Prices from poe.ninja, {time.strftime('%H:%M')}.", GREEN)
+                    else:
+                        self._league_show("poe.ninja gave no Chaos, Divine or Exalted price: rates unknown.", ORANGE)
+                    self._mk_fill()
+                self.after(0, done)
+            except Exception as err:
+                self.after(0, lambda err=err: self._league_show(
+                    f"Couldn't reach poe.ninja ({err}). Prices stay unknown until Get live prices works.", RED))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _league_show(self, note=None, color=MUTED):
+        """The resolved league name (and a status note) beside every league box."""
+        for w in getattr(self, "_league_names", []):
+            try:
+                name = (self.vars["league"].get() or "").strip()
+                if not name or AX.is_hc(name) != self._hc():            # not fetched yet: no made-up name
+                    name = "the current HC league" if self._hc() else "the current league"
+                w.config(text="→ " + name)
             except Exception:
                 pass
-        return league or "Standard"
+        if note is None and not self._prices_ok():
+            note, color = ("Divine / Exalted rates are from the other league until prices are fetched "
+                           "(Get live prices)."), ORANGE
+        if note is not None and getattr(self, "league_note", None) is not None:
+            try:
+                self.league_note.config(text=note, foreground=color)
+            except Exception:
+                pass
+
+    def _league_box(self, parent):
+        """A Softcore / Hardcore box: every copy shares the one setting."""
+        box = ttk.Combobox(parent, textvariable=self.vars["league_mode"], values=list(AX.LEAGUE_MODES),
+                           state="readonly", width=10)
+        box.bind("<<ComboboxSelected>>", self._league_changed)
+        return box
+
+    def _league_hint(self, whisper_league):
+        """A buyer's whisper names the other kind of league: offer a one-click switch (never switch alone)."""
+        want = AX.league_offer(whisper_league, self.vars["league_mode"].get())
+        if not want or want in self._league_no:
+            return
+        self.league_offer = want
+        self._log(f"A buyer whispered from {whisper_league}, but prices use {self.vars['league_mode'].get()}. "
+                  f"Switch to {want} on the Sales page or in Settings.", ACCENT)
+        bar = getattr(self, "league_bar", None)
+        if bar is not None:
+            self.league_bar_lbl.config(text=f"This buyer is in {whisper_league}. Prices use "
+                                            f"{self.vars['league_mode'].get()}. Switch to {want}?")
+            self.league_bar_yes.config(text=f"Switch to {want}")
+            bar.grid()
+
+    def _league_take_offer(self):
+        want, self.league_offer = self.league_offer, None
+        self._league_bar_hide()
+        if want:
+            self.vars["league_mode"].set(want)
+            self._league_changed()
+
+    def _league_skip_offer(self):
+        if self.league_offer:
+            self._league_no.add(self.league_offer)
+        self.league_offer = None
+        self._league_bar_hide()
+
+    def _league_bar_hide(self):
+        bar = getattr(self, "league_bar", None)
+        if bar is not None:
+            bar.grid_remove()
 
     def _rates(self):
         """(Chaos per Divine, Exalted per Chaos): the price book's, else the typed ones."""
@@ -2792,15 +2924,23 @@ class App(tk.Tk):
                 return float(self.vars[k].get())
             except Exception:
                 return None
-        return (self.book.cpd or num("chaos_per_div")), (self.book.epc or num("ex_per_chaos"))
+        bk = self.book if self._book_ok() else None
+        ok = self._prices_ok()                      # typed rates from the other league: unknown, not wrong
+        return ((bk and bk.cpd) or (num("chaos_per_div") if ok else None)), \
+               ((bk and bk.epc) or (num("ex_per_chaos") if ok else None))
+
+    def _book_ok(self):
+        """The price book is for the league being priced in (not left over from Softcore / Hardcore)."""
+        return AX.is_hc(self.book.league) == self._hc() if self.book.league else True
 
     def _conv(self):
         cpd, epc = self._rates()
         try:
-            orbs = dict(json.loads(self.vars["orb_prices"].get() or "{}"))
+            orbs = dict(json.loads(self.vars["orb_prices"].get() or "{}")) if self._prices_ok() else {}
         except Exception:
             orbs = {}
-        orbs.update(self.book.prices or {})
+        if self._book_ok():
+            orbs.update(self.book.prices or {})
         return lambda p: TR.to_chaos(p, cpd, epc, orbs)
 
     def _fmt_chaos(self, chaos):
@@ -3050,10 +3190,14 @@ class App(tk.Tk):
         cpd, epc = self._rates()
         self.mk_rates.config(text=(f"1 Divine = {cpd:,.1f} Chaos  ·  1 Chaos = {epc:,.1f} Exalted"
                                    if cpd and epc else "No rates yet"))
-        self.mk_age.config(text=f"poe.ninja, {self.book.league or 'no league'}, updated {self.book.age_text()}")
+        if self._book_ok() and self.book.league:
+            self.mk_age.config(text=f"poe.ninja, {self.book.league}, updated {self.book.age_text()}")
+        else:
+            self.mk_age.config(text="No prices for this league yet: press Refresh prices.")
         tv.delete(*tv.get_children())
         find = (self.mk_find.get() or "").strip().lower()
-        for name, div in sorted((self.book.prices or {}).items(), key=lambda kv: -float(kv[1] or 0)):
+        book_prices = (self.book.prices or {}) if self._book_ok() else {}
+        for name, div in sorted(book_prices.items(), key=lambda kv: -float(kv[1] or 0)):
             if find and find not in name:
                 continue
             ex = div * cpd * epc if (cpd and epc) else None
@@ -3145,17 +3289,17 @@ class App(tk.Tk):
         self._nw_refresh()
 
     def _nw_refresh(self):
-        snap = PR.nw_total(self.nw_items, self.book, self.nw_uniques)
+        snap = PR.nw_total(self.nw_items, self.book if self._book_ok() else PR.PriceBook(None), self.nw_uniques)
         self.nw_snap = snap
         cpd, epc = self._rates()
         f = lambda d: PR.fmt_div(d, cpd, epc)
         self.nw_total.config(text=f(snap["divine"]) if snap["items"] else "—")
         if snap["items"]:
             uniq = sum(1 for it in self.nw_items if "Rarity: Unique" in (it.get("text") or ""))
+            known = sum(1 for v in self.nw_uniques.values() if v is not None)
             self.nw_parts.config(text=f"Exchange items {f(snap['currency_div'])}  ·  uniques "
                                       f"{f(snap['unique_div'])}\n{snap['items']} items, {snap['priced']} priced"
-                                      + (f"  ·  {uniq - len(self.nw_uniques)} uniques not priced yet"
-                                         if uniq > len(self.nw_uniques) else ""))
+                                      + (f"  ·  {uniq - known} uniques not priced yet" if uniq > known else ""))
         else:
             self.nw_parts.config(text="No items added yet.")
         self.nw_tree.delete(*self.nw_tree.get_children())
@@ -3187,7 +3331,7 @@ class App(tk.Tk):
                 for nm, text in names.items():
                     u = MK.unique_value(text, index, client, lg, conv)
                     fl = u.get("floor")
-                    self.nw_uniques[nm] = PR.chaos_to_div(fl["low"], cpd) if (fl and cpd) else 0.0
+                    self.nw_uniques[nm] = PR.chaos_to_div(fl["low"], cpd) if (fl and cpd) else None   # unknown, not 0
                     done += 1
                     self.after(0, lambda d=done: self.nw_note.config(text=f"Priced {d} of {len(names)}..."))
                 msg, col = f"Priced {done} unique(s) (average of the 5 cheapest copies).", GREEN
@@ -3202,7 +3346,7 @@ class App(tk.Tk):
         if not self.nw_snap or not self.nw_snap["items"]:
             self.nw_note.config(text="Add a scan first.", foreground="#e0a050")
             return
-        snap = dict(self.nw_snap, time=time.strftime("%Y-%m-%d %H:%M"), league=self.book.league or self._league_now())
+        snap = dict(self.nw_snap, time=time.strftime("%Y-%m-%d %H:%M"), league=(self.book.league if self._book_ok() else "") or self._league_guess())
         PR.nw_save(DATA_DIR, snap)
         self.nw_note.config(text="Snapshot saved.", foreground=GREEN)
         self._nw_chart()
@@ -3437,6 +3581,7 @@ class App(tk.Tk):
             self.my_char = ev["who"]
         if t == "whisper_in" and ev.get("buy"):
             self._sale_add(ev)
+            self._league_hint(ev["buy"].get("league"))
         elif t == "trade_accepted" and getattr(self, "sales", None):
             self.sl_note.config(text="Trade accepted.", foreground=GREEN)
 
@@ -3480,6 +3625,16 @@ class App(tk.Tk):
                               " One chat command per click; the game window comes to the front."))
         self.sl_note = ttk.Label(f1, text="Waiting for whispers...", style="Muted.TLabel")
         self.sl_note.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        bar = ttk.Frame(f1, style="Card.TFrame")         # a buyer from the other league: offer to switch
+        bar.grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.league_bar_lbl = ttk.Label(bar, text="", style="TLabel", foreground=ACCENT)
+        self.league_bar_lbl.pack(side="left", padx=(0, 10))
+        self.league_bar_yes = ttk.Button(bar, text="Switch", style="Accent.TButton", command=self._league_take_offer)
+        self.league_bar_yes.pack(side="left", padx=(0, 8))
+        Tooltip(self.league_bar_yes, "Changes the league in Settings. Every price and trade search then uses it.")
+        ttk.Button(bar, text="No", command=self._league_skip_offer).pack(side="left")
+        self.league_bar = bar
+        bar.grid_remove()
 
         c2, f2 = self._card(root, "SETTINGS")
         c2.grid(row=2, column=0, sticky="ew")
@@ -3825,7 +3980,7 @@ class App(tk.Tk):
         self._shop_busy = True
         every = max(10, int(self._num("shop_every") or 30)) * 60
         self._shop_next_ts = time.time() + every
-        conv, league0, state = self._conv(), self.book.league, self.shop_state
+        conv, league0, state = self._conv(), (self.book.league if self._book_ok() else ""), self.shop_state
         self.sh_note.config(text="Checking your shop...", foreground=MUTED)
 
         def work():
@@ -4932,7 +5087,6 @@ class App(tk.Tk):
                 "room": room, "pool": pool, "local": local, "cpd": cpd, "epc": epc, "fam_of": fam_of,
                 "rarity": (info.get("rarity") or "").lower(), "start": GD.item_from_analysis(info, pool),
                 "ess": self.__dict__.get("_g_ess") or self._g_essences(),
-                "league": (self.vars["league"].get() or "").strip(), "manual": bool(self.vars["league_manual"].get()),
                 "all_omens": bool(self.vars["g_all_omens"].get())}
 
     def _ap_query(self, job, lines, rarity=None, sort="asc"):
@@ -4965,13 +5119,7 @@ class App(tk.Tk):
             low_priority_thread()
             client = self.__dict__.get("_g_trade") or TR.TradeClient(APP_VERSION)
             self._g_trade = client
-            lg = job["league"]
-            if not job["manual"]:
-                try:
-                    lg = AX.pick_league(lg, AX.fetch_leagues())
-                except Exception:
-                    pass
-            lg = lg or "Standard"
+            lg = self._league_now()
             out["league"] = lg
             job["index"] = TR.StatIndex(TR.load_stats(os.path.join(DATA_DIR, "trade_stats.json")))
             keep_lines = [PC.tier_lines(f, t, job["ilvl"], names, "low")[0] for f, t in job["keep"]]
@@ -6512,8 +6660,6 @@ class App(tk.Tk):
             return med_omen if v is None and all_omens and name.startswith("Omen") else v
 
         ess = self.__dict__.get("_g_ess") or self._g_essences()
-        league = (self.vars["league"].get() or "").strip()
-        manual = bool(self.vars["league_manual"].get())
         cache = os.path.join(DATA_DIR, "trade_stats.json")
         self._pb_pricing, self._pb_stop = True, False
         self.pb_price_btn.state(["disabled"])
@@ -6528,13 +6674,7 @@ class App(tk.Tk):
             low_priority_thread()          # the route search uses a whole CPU core: the game goes first
             client = self.__dict__.get("_g_trade") or TR.TradeClient(APP_VERSION)
             self._g_trade = client
-            lg = league
-            if not manual:
-                try:
-                    lg = AX.pick_league(league, AX.fetch_leagues())
-                except Exception:
-                    pass
-            lg = lg or "Standard"
+            lg = self._league_now()
             try:
                 index = TR.StatIndex(TR.load_stats(cache))
             except Exception:
@@ -7725,17 +7865,15 @@ class App(tk.Tk):
         def work():
             try:
                 leagues = AX.fetch_leagues()
-                lg = AX.pick_league(league, leagues, self.vars["league_manual"].get())
+                lg = AX.pick_league(league, leagues, self._hc())
                 prices = AX.fetch_prices(lg)
                 c, d, e = prices.get("chaos orb"), prices.get("divine orb"), prices.get("exalted orb")
                 if not (c and d and e):
                     raise ValueError("Chaos, Divine or Exalted price missing.")
 
                 def done():
-                    self.vars["league"].set(lg)
-                    self.vars["chaos_per_div"].set(f"{d / c:.2f}")
-                    self.vars["ex_per_chaos"].set(f"{c / e:.2f}")
-                    self.vars["orb_prices"].set(json.dumps(prices))
+                    if not self._take_prices(lg, prices, d / c, c / e):
+                        return                       # league switched while this was on the way
                     self.g_status.config(text=f"Prices from poe.ninja ({lg}), {time.strftime('%H:%M')}.", fg=GREEN)
                     self._save_config(quiet=True)
                 self.after(0, done)
@@ -7900,7 +8038,7 @@ class App(tk.Tk):
                 return 0.0
         cpd, epc = num("chaos_per_div"), num("ex_per_chaos")
         orb_prices = self._g_prices()
-        league = (self.vars["league"].get() or "").strip() or "Standard"
+        league = self._league_guess()
         to_ex = lambda ps: [c * epc for c in (TR.to_chaos(p, cpd, epc, orb_prices) for p in ps) if c is not None]
         bx = px = None
         note = ""
@@ -9276,9 +9414,6 @@ class App(tk.Tk):
             rows = t.family.tiers.get(t.tiers[-1]) or t.family.tiers.get("T1") or []
             if rows:
                 groups.append(TR.tier_line(rows[0]["Mod"]))
-        league = (self.vars["league"].get() or "").strip()
-        manual = bool(self.vars["league_manual"].get())
-
         def num(k):
             try:
                 return float(str(self.vars[k].get()).replace(",", ""))
@@ -9296,13 +9431,7 @@ class App(tk.Tk):
 
         def work():
             try:
-                lg = league
-                if not manual:
-                    try:
-                        lg = AX.pick_league(league, AX.fetch_leagues())
-                    except Exception:
-                        pass
-                lg = lg or "Standard"
+                lg = self._league_now()
                 index = TR.StatIndex(TR.load_stats(cache))
                 fq, used, skipped = TR.finished_query(cls, base, ilvl, groups, need, index, local)
                 client = TR.TradeClient(APP_VERSION)
@@ -9376,17 +9505,15 @@ class App(tk.Tk):
         def work():
             try:
                 leagues = AX.fetch_leagues()
-                lg = AX.pick_league(league, leagues, self.vars["league_manual"].get())
+                lg = AX.pick_league(league, leagues, self._hc())
                 prices = AX.fetch_prices(lg)
                 c, d, e = prices.get("chaos orb"), prices.get("divine orb"), prices.get("exalted orb")
                 if not (c and d and e):
                     raise ValueError("Chaos, Divine or Exalted price missing.")
 
                 def done():
-                    self.vars["league"].set(lg)
-                    self.vars["chaos_per_div"].set(f"{d / c:.2f}")
-                    self.vars["ex_per_chaos"].set(f"{c / e:.2f}")
-                    self.vars["orb_prices"].set(json.dumps(prices))
+                    if not self._take_prices(lg, prices, d / c, c / e):
+                        return                       # league switched while this was on the way
                     self.pl_note.config(text=f"Prices from poe.ninja ({lg}), {time.strftime('%H:%M')}.")
                     self._save_config(quiet=True)
                 self.after(0, done)
@@ -9693,6 +9820,24 @@ class App(tk.Tk):
         self.lang_note = ttk.Label(f, text="", style="Muted.TLabel")
         self.lang_note.grid(row=3, column=0, sticky="w")
         self.after(1200, self._lang_start)
+
+        cl, fl = self._card(sl, "LEAGUE")
+        cl.pack(fill="x", pady=(0, 12))
+        lgr = ttk.Frame(fl, style="Card.TFrame")
+        lgr.grid(row=1, column=0, sticky="w")
+        ttk.Label(lgr, text="League", style="TLabel").pack(side="left")
+        self._league_box(lgr).pack(side="left", padx=(12, 0))
+        lname = ttk.Label(lgr, text="", style="Muted.TLabel")
+        lname.pack(side="left", padx=(10, 0))
+        self._league_names = getattr(self, "_league_names", []) + [lname]
+        InfoIcon(lgr, "Softcore is the current league, Hardcore its HC twin. It follows a new league by itself, so "
+                      "you don't pick again next season. Changing it fetches that league's prices; until they "
+                      "arrive, prices show as unknown.").pack(side="left", padx=(6, 0))
+        ttk.Label(fl, text="Every price, market check and trade search uses this league.",
+                  style="Muted.TLabel").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.league_note = ttk.Label(fl, text="", style="Muted.TLabel")
+        self.league_note.grid(row=3, column=0, sticky="w")
+        self._league_show()
 
         c1, f1 = self._card(sl, "CLICKING AND READING")
         c1.pack(fill="x", pady=(0, 12))
@@ -13198,13 +13343,20 @@ class StatPicker(tk.Toplevel):
             ttk.Label(f, text=label, style="Muted.TLabel").grid(row=r, column=0, sticky="w", pady=3, padx=(0, 10))
             e = ttk.Entry(f, textvariable=self.app.vars[key], width=9)
             e.grid(row=r, column=1, sticky="w")
-            e.bind("<KeyRelease>", lambda ev: self._show_money())
+            e.bind("<KeyRelease>", lambda ev: (self.app.vars["prices_league"].set(self.app._league_guess()),
+                                               self.app._league_show(), self._show_money()))
             r += 1
         ttk.Label(f, text="League", style="Muted.TLabel").grid(row=r, column=0, sticky="w", pady=3, padx=(0, 10))
-        self.league_box = ttk.Combobox(f, textvariable=self.app.vars["league"], width=16,
-                                       values=[self.app.vars["league"].get()] if self.app.vars["league"].get() else [])
-        self.league_box.grid(row=r, column=1, sticky="w")
-        self.league_box.bind("<<ComboboxSelected>>", lambda ev: self.app.vars["league_manual"].set(True))
+        lgr = ttk.Frame(f, style="Card.TFrame")
+        lgr.grid(row=r, column=1, sticky="w")
+        self.league_box = self.app._league_box(lgr)
+        self.league_box.pack(side="left")
+        lname = ttk.Label(lgr, text="", style="Muted.TLabel")
+        lname.pack(side="left", padx=(8, 0))
+        self.app._league_names = getattr(self.app, "_league_names", []) + [lname]
+        self.app._league_show()
+        Tooltip(self.league_box, "Softcore or Hardcore, the same choice as in Settings. Prices and trade searches "
+                                 "use the current league of that kind.")
         r += 1
         ttk.Button(f, text="Get live prices", command=self._fetch_prices).grid(row=r, column=0, columnspan=2,
                                                                                 sticky="ew", pady=(8, 0))
@@ -13353,7 +13505,7 @@ class StatPicker(tk.Toplevel):
         def work():
             try:
                 leagues = AX.fetch_leagues()
-                lg = AX.pick_league(league, leagues, self.app.vars["league_manual"].get())
+                lg = AX.pick_league(league, leagues, self.app._hc())
                 prices = AX.fetch_prices(lg)
                 c, d, e = prices.get("chaos orb"), prices.get("divine orb"), prices.get("exalted orb")
                 if not (c and d and e):
@@ -13370,13 +13522,9 @@ class StatPicker(tk.Toplevel):
             self.price_note.config(text="Couldn't reach poe.ninja. Type prices in.")
             self.app._log(f"Price fetch failed: {err}", RED)
             return
-        if leagues:
-            self.league_box.config(values=leagues)
-        self.app.vars["league"].set(league)
-        self.app.vars["chaos_per_div"].set(f"{cpd:.2f}")
-        self.app.vars["ex_per_chaos"].set(f"{epc:.2f}")
-        if prices:
-            self.app.vars["orb_prices"].set(json.dumps(prices))
+        if not self.app._take_prices(league, prices, cpd, epc):
+            self.price_note.config(text="League changed meanwhile: press Get live prices again.")
+            return
         self.price_note.config(text=f"poe.ninja, {time.strftime('%H:%M')}")
         self.app.ta_update_estimate()
         if self.app.targets:

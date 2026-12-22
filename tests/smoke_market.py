@@ -124,4 +124,37 @@ class LikeOddFake(Fake):
         return a, ([{"amount": 50 + k, "currency": "chaos"} for k in range(10)] if len(self.queries) == 1 else list(odd))
 u = MK.price_any(UNI, IDX, LikeOddFake([72, 10]), "L", conv, book)
 check(u["fixed"] is True and u["like"], ("the headline's page looks price-fixed", u.get("fixed")))
+# --- league: Softcore / Hardcore follow the current league (owner, 2026-12-22) ---
+import poe2_affixes as AX
+NOW = ["Conquerors of Wraeclast", "HC Conquerors of Wraeclast", "Standard", "Hardcore", "Early Access", "HC Early Access"]
+check(AX.is_hc("HC Conquerors of Wraeclast") and AX.is_hc("Hardcore") and AX.is_hc("hardcore settlers")
+      and not AX.is_hc("Conquerors of Wraeclast") and not AX.is_hc("Standard") and not AX.is_hc(""), "hardcore names")
+check(AX.pick_league("", NOW) == "Conquerors of Wraeclast", "softcore is the current league")
+check(AX.pick_league("", NOW, True) == "HC Conquerors of Wraeclast", "hardcore is the current HC league")
+NEXT = ["Runes of Aldur", "HC Runes of Aldur", "Standard", "Hardcore"]
+check(AX.pick_league("HC Conquerors of Wraeclast", NEXT, True) == "HC Runes of Aldur", "hardcore follows a new league")
+check(AX.pick_league("Standard", NEXT) == "Runes of Aldur", "an old Standard pick becomes the current league")
+check(AX.pick_league("", ["HC First", "Second"], True) == "HC First", "an HC list order still finds HC")
+check(AX.pick_league("", ["Runes of Aldur", "Standard", "Hardcore"], True) == "Hardcore", "no HC league: Hardcore")
+# poe.ninja unreachable: guess from the saved name
+check(AX.pick_league("HC Conquerors of Wraeclast", [], True) == "HC Conquerors of Wraeclast", "offline HC kept")
+check(AX.pick_league("Conquerors of Wraeclast", [], True) == "HC Conquerors of Wraeclast", "offline SC -> HC")
+check(AX.pick_league("HC Conquerors of Wraeclast", []) == "Conquerors of Wraeclast", "offline HC -> SC")
+check(AX.pick_league("", []) == "Standard" and AX.pick_league("", [], True) == "Hardcore", "offline, nothing saved")
+check(AX.pick_league("Standard", [], True) == "Hardcore" and AX.pick_league("Hardcore", []) == "Standard",
+      "offline permanent leagues")
+# old saved picks map to the two choices
+check(AX.league_mode_of("HC Conquerors of Wraeclast") == "Hardcore" and AX.league_mode_of("Hardcore") == "Hardcore"
+      and AX.league_mode_of("Standard") == "Softcore" and AX.league_mode_of("") == "Softcore", "old picks mapped")
+# a whisper from the other league offers a switch; permanent leagues and the same mode don't
+check(AX.league_offer("HC Conquerors of Wraeclast", "Softcore") == "Hardcore", "HC whisper offers Hardcore")
+check(AX.league_offer("Conquerors of Wraeclast", "Hardcore") == "Softcore", "SC whisper offers Softcore")
+check(AX.league_offer("HC Conquerors of Wraeclast", "Hardcore") is None, "same league: no offer")
+check(AX.league_offer("Standard", "Hardcore") is None and AX.league_offer("Hardcore", "Softcore") is None
+      and AX.league_offer("", "Softcore") is None, "permanent leagues: no offer")
+# switching league forgets the other league's prices
+book.refresh("L", force=True)
+book.clear()
+check(book.league == "" and not book.prices and book.cpd is None and book.epc is None and not book.fresh("L"),
+      "price book cleared")
 print(f"{ok} checks passed")

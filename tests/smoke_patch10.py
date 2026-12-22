@@ -62,9 +62,9 @@ pool = AX.ModPool()
 check("Bladed Spear" in pool.data.get("Spears", {}), "Bladed Spear")
 check(pool.data.get("Traps"), "Traps have bases")
 
-# prices follow the new league unless the user picked one
+# prices follow the new league; Softcore / Hardcore picks which of its two (owner, 2026-12-22)
 check(AX.pick_league("Runes of Aldur", ["Conquerors of Wraeclast", "Runes of Aldur"]) == "Conquerors of Wraeclast",
       "new league followed")
-check(AX.pick_league("Runes of Aldur", ["Conquerors of Wraeclast", "Runes of Aldur"], True) == "Runes of Aldur",
-      "picked league kept")
+check(AX.pick_league("HC Runes of Aldur", ["Conquerors of Wraeclast", "HC Conquerors of Wraeclast"], True)
+      == "HC Conquerors of Wraeclast", "new HC league followed")
 print(f"{len(ok)} checks passed")

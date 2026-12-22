@@ -5,8 +5,10 @@
 """
 import glob
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -16,12 +18,15 @@ SLOW = ("smoke_guide.py", "smoke_transaug.py", "smoke_chaos.py")      # 80% of t
 
 def run(path):
     start = time.time()
-    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
+    data = tempfile.mkdtemp(prefix="roe_test_")       # own settings folder: tests don't overwrite each other's
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1",
+               ROLLS_OF_EXILE_DATA=data)
     try:
         p = subprocess.run([sys.executable, path], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
         ok, out = p.returncode == 0, p.stdout.decode("utf-8", "replace")
     except subprocess.TimeoutExpired:
         ok, out = False, "took longer than 10 minutes"
+    shutil.rmtree(data, ignore_errors=True)
     return os.path.basename(path), ok, time.time() - start, out
 
 

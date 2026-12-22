@@ -78,6 +78,10 @@ class PriceBook:
         except Exception:
             pass
 
+    def clear(self):
+        """Forget the prices (another league was picked); the next refresh fetches the new league's."""
+        self.league, self.prices, self.cpd, self.epc, self.when = "", {}, None, None, 0.0
+
     def fresh(self, league):
         return self.league == league and self.prices and self.clock() - self.when < MAX_AGE
 
@@ -168,7 +172,7 @@ def nw_history(folder, league=None):
 
 def nw_total(items, book, unique_div=None):
     """Value scanned items: [{"text":...}] -> snapshot dict. Exchange items by poe.ninja; uniques from
-    unique_div {name: Div} when given; the rest unpriced."""
+    unique_div {name: Div} when given (None: no price found, stays unpriced); the rest unpriced."""
     unique_div = unique_div or {}
     snap = {"divine": 0.0, "items": 0, "priced": 0, "currency_div": 0.0, "unique_div": 0.0, "other_div": 0.0,
             "lines": []}
@@ -185,7 +189,7 @@ def nw_total(items, book, unique_div=None):
             snap["priced"] += 1
             continue
         info = AX.parse_item(text)
-        if (info.get("rarity") or "").lower() == "unique" and info.get("name") in unique_div:
+        if (info.get("rarity") or "").lower() == "unique" and unique_div.get(info.get("name")) is not None:
             v = unique_div[info["name"]]
             snap["unique_div"] += v
             snap["lines"].append((info["name"], 1, v, "unique"))

@@ -93,7 +93,7 @@ The style guide is the look to keep: colours, fonts, buttons, layout and wording
   `FAMILY_RENAMES` (weapon crit, caster spell damage, caster element prefixes) in `AffixData.family`, and
   prefix<->suffix moves; config item-type keys are migrated on load. A tier name the data doesn't know counts by
   the game's `(Tier: N)` plus an exact match of the stat's lines (`target_hit` known/ambiguous). Prices follow
-  poe.ninja's current league unless the user picked one (`pick_league`, `league_manual`).
+  poe.ninja's current league; Softcore / Hardcore picks it or its HC twin (see "League choice" below).
   Test: `tests/smoke_patch10.py`.
 - **v0.9.0 (2026-12-14, owner asked for ideas 1-10)**:
   - Roll verification: `_read_result` copies after every orb until the text differs from before and two copies
@@ -499,3 +499,24 @@ supported endpoint, public tools must show "This product isn't affiliated with o
   cleared, a base price is kept and named); lower item level whites need 3+ sellers; the magic base from 1-2
   sellers is noted rough; no Exalted rate -> base prices unknown, not 0; "rough: few sellers" wording; unpriced
   currencies say so; a stopped dry run says nothing was used; My shop's Similar column shows sellers.
+
+## League choice: Softcore / Hardcore (2026-12-22, local until the owner says push)
+
+- Asked for on Linux: everything priced in "Conquerors of Wraeclast"; the only league box was hidden in the
+  stat picker's prices panel. Now Settings > LEAGUE has Softcore / Hardcore (`league_mode`); the stat picker's
+  box shares the same setting. `AX.pick_league(saved, leagues, hardcore)`: poe.ninja's first softcore league or
+  its "HC " twin, so a new league is followed; offline it guesses from the saved name ("HC " added / taken off).
+  Both poe.ninja and trade2 list "HC Conquerors of Wraeclast" (checked 2026-12-22).
+- Old saved picks map once (`AX.league_mode_of`): "HC ..." / "Hardcore" -> Hardcore, else Softcore. `league_manual`
+  is only read for that.
+- A switch clears the price book and `orb_prices` (unknown until fetched), then refetches; `_book_ok` keeps a
+  book cached for the other kind of league out of `_rates` / `_conv`, and a mismatched cache is dropped at start.
+  Typed Chaos/Divine and Exalted/Chaos rates stay until the refetch replaces them.
+- A buyer's whisper (Client.txt) from the other kind of league shows "Switch to X?" on the Sales page
+  (`AX.league_offer`, `_league_hint`); never switches by itself; No stops asking until restart. Standard and
+  Hardcore (permanent) whispers offer nothing.
+- Tests: `tests/smoke_league.py`, `tests/smoke_market.py` (league section). `tests/run_all.py` gives each test its
+  own data folder (`ROLLS_OF_EXILE_DATA`), which fixed smoke_pobcraft's "build remembered" failing when another
+  test overwrote the shared settings file.
+- Tried on Linux with live poe.ninja (Hardcore -> HC prices, Divine = 23.4 Chaos). Not tried in the game, not on
+  Windows.

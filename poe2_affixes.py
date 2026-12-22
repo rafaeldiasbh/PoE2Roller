@@ -908,12 +908,54 @@ def fetch_leagues():
     return [l.get("id") or l.get("name") for l in fetch_json(f"{NINJA}/leagues") if (l.get("id") or l.get("name"))]
 
 
-def pick_league(saved, leagues, manual=False):
-    """The league to price in: the user's own pick if they chose one and poe.ninja still lists it, otherwise
-    poe.ninja's first (current) league, so a new league is followed automatically."""
-    if manual and saved in leagues:
+LEAGUE_MODES = ("Softcore", "Hardcore")
+PERMANENT_LEAGUES = ("standard", "hardcore")
+
+
+def is_hc(name):
+    """True for a hardcore league name: "Hardcore", "HC Conquerors of Wraeclast", "Hardcore Settlers"."""
+    n = (name or "").strip().lower()
+    return n == "hardcore" or n.startswith("hc ") or n.startswith("hardcore ")
+
+
+def league_mode_of(saved):
+    """Softcore / Hardcore for a league name saved by an older version (owner, 2026-12-22)."""
+    return "Hardcore" if is_hc(saved) else "Softcore"
+
+
+def pick_league(saved, leagues, hardcore=False):
+    """The league to price in: the current challenge league (poe.ninja's first softcore one) or its hardcore
+    twin, so a new league is followed automatically. Without poe.ninja's list (offline) it guesses from the
+    saved name: "HC " added or taken off."""
+    leagues = [l for l in leagues or [] if l]
+    sc = next((l for l in leagues if not is_hc(l)), "")
+    if sc:
+        if not hardcore:
+            return sc
+        for name in (f"HC {sc}", f"Hardcore {sc}"):
+            if name in leagues:
+                return name
+        return next((l for l in leagues if is_hc(l) and l.lower() not in PERMANENT_LEAGUES), "Hardcore")
+    if hardcore and leagues:
+        return leagues[0]
+    saved = (saved or "").strip()
+    if saved and is_hc(saved) == bool(hardcore):
         return saved
-    return leagues[0] if leagues else (saved or "Standard")
+    if hardcore:
+        return "Hardcore" if saved.lower() in ("", "standard") else f"HC {saved}"
+    if saved.lower() in ("", "hardcore"):
+        return "Standard"
+    return re.sub(r"^(hc|hardcore)\s+", "", saved, flags=re.I)
+
+
+def league_offer(whisper_league, mode):
+    """The choice to offer when a buyer's whisper names a league of the other kind, else None. Permanent
+    leagues (Standard, Hardcore) aren't what Softcore / Hardcore mean here, so they offer nothing."""
+    lg = (whisper_league or "").strip()
+    if not lg or lg.lower() in PERMANENT_LEAGUES:
+        return None
+    want = league_mode_of(lg)
+    return want if want != mode else None
 
 
 def fetch_rates(league):
