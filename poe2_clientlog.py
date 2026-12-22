@@ -33,8 +33,33 @@ _BUY = re.compile(r"(?:Hi, )?I would like to buy your (.+?)(?: listed for ([\d.,
 _BULK = re.compile(r"(?:Hi, )?I'd like to buy your ([\d.,]+) (.+?) for my ([\d.,]+) (.+?) in (.+?)\.?$", re.I)
 
 
-def find_log(custom=""):
-    for p in ((custom,) if custom else ()) + LOG_PATHS:
+STEAM_ROOTS = (".local/share/Steam", ".steam/steam", ".steam/root",                     # Linux (Proton)
+               ".var/app/com.valvesoftware.Steam/.local/share/Steam",                   # Flatpak Steam
+               "snap/steam/common/.local/share/Steam")                                  # Snap Steam
+_LIB_PATH = re.compile(r'"path"\s+"([^"]+)"')
+
+
+def steam_logs(home=None):
+    """Where Client.txt can be with Steam on Linux: each Steam folder and every extra library listed in its
+    steamapps/libraryfolders.vdf (games on another drive)."""
+    home = home or os.path.expanduser("~")
+    roots = [os.path.join(home, r) for r in STEAM_ROOTS]
+    for r in list(roots):
+        try:
+            with open(os.path.join(r, "steamapps", "libraryfolders.vdf"), encoding="utf-8", errors="replace") as f:
+                roots += [p.replace("\\\\", "\\") for p in _LIB_PATH.findall(f.read())]
+        except OSError:
+            pass
+    out = []
+    for r in roots:
+        p = os.path.join(r, "steamapps", "common", "Path of Exile 2", "logs", "Client.txt")
+        if p not in out:
+            out.append(p)
+    return out
+
+
+def find_log(custom="", home=None):
+    for p in ((custom,) if custom else ()) + LOG_PATHS + tuple(steam_logs(home)):
         if p and os.path.isfile(p):
             return p
     return ""

@@ -43,3 +43,16 @@ a._update_msg("upd_none", (False, "0.6.2")); print("settings:", a.upd_lbl.config
 a._update_msg("upd_none", (False, None)); print("settings:", a.upd_lbl.config.call_args_list[-1][1]["text"])
 a._update_msg("upd_error", (False, "timed out")); print("settings:", a.upd_lbl.config.call_args_list[-1][1]["text"])
 shutil.rmtree(work)
+# a built program outside Windows never downloads the Windows .exe over itself: it opens the download page (2026-12-22)
+info2 = dict(info, exe_url="https://x/RollsOfExile.exe", exe_sha="https://x/RollsOfExile.exe.sha256")
+real_frozen, real_win = getattr(m.sys, "frozen", None), m.IS_WIN
+m.sys.frozen, m.IS_WIN = True, False
+assert a._upd_url(info2) == (None, None), "Linux/Mac build: no exe download"
+m.IS_WIN = True
+assert a._upd_url(info2) == (info2["exe_url"], info2["exe_sha"]), "Windows build: exe"
+del m.sys.frozen
+assert a._upd_url(info2) == (info2["zip_url"], info2["zip_sha"]), "script: zip"
+if real_frozen is not None:
+    m.sys.frozen = real_frozen
+m.IS_WIN = real_win
+print("update url per system: ok")

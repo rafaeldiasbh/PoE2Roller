@@ -520,3 +520,16 @@ supported endpoint, public tools must show "This product isn't affiliated with o
   test overwrote the shared settings file.
 - Tried on Linux with live poe.ninja (Hardcore -> HC prices, Divine = 23.4 Chaos). Not tried in the game, not on
   Windows.
+
+## Linux (2026-12-22, fork rafaeldiasbh/PoE2Roller; not on upstream)
+
+- `start-RollsOfExile.sh`: runs from source, libraries in ~/.local/share/RollsOfExile/venv (first launch), settings
+  next to the script; notes for a missing clipboard tool and Wayland. `linuxbuild.sh`: dist/RollsOfExile and
+  dist/RollsOfExile-Safe (PyInstaller, pynput `_xorg`, `data:data`); poe2_edition.py is put back by a trap.
+- A built Linux program keeps settings in $XDG_DATA_HOME or ~/.local/share/PoE2Roller.
+- Updater: `_upd_url` downloads the .exe only for a Windows build; a Linux / Mac build opens the download page
+  (before, it would have written the Windows .exe over itself). Running from the scripts still takes the zip.
+- Client.txt: `LG.steam_logs` searches Steam, Flatpak and Snap Steam folders plus libraries in libraryfolders.vdf
+  (found the real log on the Ubuntu test machine).
+- Tried on Ubuntu 24.04 (Wayland): start script, both builds open (Safe shows only Safe pages). Clicking in the
+  game on Linux: not tried; pyautogui / pynput need X11.

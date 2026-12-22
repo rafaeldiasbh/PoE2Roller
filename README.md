@@ -26,6 +26,9 @@ Each edition updates itself to the same edition.
   `Start_RollsOfExile.bat` (it sets up Python by itself). Use this if your antivirus blocks the exe.
 - **Mac (new, untested):** take the zip, install Python from python.org, then double-click
   `Start_RollsOfExile.command`. See README_FIRST.txt for the permissions macOS asks for.
+- **Linux (new):** `sudo apt install python3-tk python3-venv xclip`, then run `./start-RollsOfExile.sh` from the
+  app's folder. `./linuxbuild.sh` builds single-file programs in `dist/`. On Wayland, clicking in the game may not
+  work; prices, checks and the planner do. The game's log is found in Steam's folders by itself.
 
 New here? Click **Setup wizard** on the Chaos spam tab: it walks you through every screen position.
 The app tells you when a new version is out and updates itself with one click. Your settings are kept.

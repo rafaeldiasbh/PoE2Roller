@@ -144,8 +144,12 @@ def _data_dir():
         os.makedirs(forced, exist_ok=True)
         return forced
     if getattr(sys, "frozen", False):
-        base = (os.path.expanduser("~/Library/Application Support") if sys.platform == "darwin"
-                else os.environ.get("APPDATA") or os.path.expanduser("~"))
+        if sys.platform == "darwin":
+            base = os.path.expanduser("~/Library/Application Support")
+        elif sys.platform.startswith("linux"):         # Linux build: ~/.local/share, not a folder in home
+            base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+        else:
+            base = os.environ.get("APPDATA") or os.path.expanduser("~")
         folder = os.path.join(base, "PoE2Roller")
         try:
             os.makedirs(folder, exist_ok=True)
@@ -9557,12 +9561,22 @@ class App(tk.Tk):
                 self.q.put(("upd_none", quiet, info["version"] if info else None))
         threading.Thread(target=work, daemon=True).start()
 
+    @staticmethod
+    def _upd_url(info):
+        """(download, checksum) for this copy: the .exe for a Windows build, the script zip when run from the
+        scripts, nothing for a Linux / Mac build (releases have no such file: the download page opens instead,
+        so a Windows .exe is never written over it)."""
+        if not getattr(sys, "frozen", False):
+            return info.get("zip_url"), info.get("zip_sha")
+        if IS_WIN:
+            return info.get("exe_url"), info.get("exe_sha")
+        return None, None
+
     def _update_msg(self, kind, args):
         lbl = getattr(self, "upd_lbl", None)
         if kind == "upd_found":
             info = self.update_info = args[0]
-            frozen = getattr(sys, "frozen", False)
-            can = info["exe_url"] if frozen else info["zip_url"]
+            can = self._upd_url(info)[0]
             self.upd_bar_lbl.config(text=f"Update available: version {info['version']}  (you have {APP_VERSION})")
             self.upd_btn.config(state="normal", text="Update" if can else "Open download page")
             self.update_bar.pack(fill="x", padx=12, pady=(8, 0), before=self.tabs)
@@ -9610,8 +9624,8 @@ class App(tk.Tk):
         if self._running() or self._countdown_job:
             self.upd_bar_lbl.config(text="Stop the current run first, then update.")
             return
+        url, sha = self._upd_url(info)
         frozen = getattr(sys, "frozen", False)
-        url, sha = (info["exe_url"], info["exe_sha"]) if frozen else (info["zip_url"], info["zip_sha"])
         if not url:
             import webbrowser
             webbrowser.open(info.get("page") or UP.RELEASES_PAGE)
