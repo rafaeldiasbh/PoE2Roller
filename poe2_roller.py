@@ -2601,14 +2601,15 @@ class App(tk.Tk):
                       font=("Segoe UI", 9))
         # right: price chips
         cpd, epc = self._rates()
-        chips = []
-        if cpd:
-            chips.append(("1 Divine", f"{cpd * epc:,.0f} Ex" if epc else f"{cpd:,.0f} Chaos"))
-        if self.book.league:
-            chips.append(("League", self.book.league))
+        chips = [("1 Divine", f"{cpd * epc:,.0f} Ex" if (cpd and epc) else f"{cpd:,.0f} Chaos" if cpd else "unknown")]
+        name = (self.vars["league"].get() or "").strip()
+        if self._book_ok() and self.book.league:
+            name = self.book.league
+        if name and AX.is_hc(name) == self._hc():        # the league being priced in, never the other one
+            chips.append(("League", name))
         x = w - 24
         for title, val in reversed(chips):
-            tw = max(len(val), len(title)) * 8 + 34
+            tw = max(len(val), len(title)) * 9 + 34
             c.create_rectangle(x - tw, cy - 30, x, cy + 30, fill="#1d1b17", outline="#4a3d22")
             c.create_text(x - tw + 16, cy - 10, text=title, anchor="w", fill=MUTED, font=("Segoe UI", 9))
             c.create_text(x - tw + 16, cy + 10, text=val, anchor="w", fill=ACCENT, font=("Segoe UI Semibold", 13))
@@ -2863,7 +2864,12 @@ class App(tk.Tk):
         threading.Thread(target=work, daemon=True).start()
 
     def _league_show(self, note=None, color=MUTED):
-        """The resolved league name (and a status note) beside every league box."""
+        """The resolved league name (and a status note) beside every league box and on the Home banner."""
+        if getattr(self, "home_hero", None) is not None:
+            try:
+                self._home_hero()
+            except Exception:
+                pass
         for w in getattr(self, "_league_names", []):
             try:
                 name = (self.vars["league"].get() or "").strip()

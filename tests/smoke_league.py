@@ -138,5 +138,30 @@ a._league_skip_offer()
 a._log_event({"type": "whisper_in", "who": "Bob", "time": "2026/12/22 10:03:00", "buy": buy})
 check(a.league_offer is None and a.vars["league_mode"].get() == "Softcore", "not asked again after No")
 
+# the Home banner (1 Divine = ..., League) is redrawn on a switch and shows the new league (owner's report 2026-12-22)
+m.AX.fetch_rates = lambda lg: (20.0, 5.0) if lg.startswith("HC") else (10.0, 25.0)
+m.AX.fetch_prices = lambda lg, *x: ({"chaos orb": 0.05, "divine orb": 1.0, "exalted orb": 0.01} if lg.startswith("HC")
+                                    else {"chaos orb": 0.1, "divine orb": 1.0, "exalted orb": 0.004})
+a = app({"league": "Conquerors of Wraeclast", "league_mode": "Softcore"}, sc_cache)
+hero = mock.MagicMock(); hero.winfo_width.return_value = 1000; hero.cget.return_value = "150"
+a.home_hero = hero
+def chip_texts():
+    return [c.kwargs.get("text") for c in hero.create_text.call_args_list]
+a._home_hero()
+check("Conquerors of Wraeclast" in chip_texts() and "250 Ex" in chip_texts(), ("softcore banner", chip_texts()))
+hero.reset_mock(); hero.winfo_width.return_value = 1000; hero.cget.return_value = "150"
+a.vars["league_mode"].set("Hardcore"); a._league_changed()
+t = chip_texts()[-6:]                                     # the last drawing
+check("HC Conquerors of Wraeclast" in t and "Conquerors of Wraeclast" not in t and "100 Ex" in t, ("HC banner", t))
+# offline switch: the banner says unknown, not softcore's rate
+a = app({"league": "Conquerors of Wraeclast", "league_mode": "Softcore", "prices_league": "Conquerors of Wraeclast"})
+hero = mock.MagicMock(); hero.winfo_width.return_value = 1000; hero.cget.return_value = "150"
+a.home_hero = hero
+m.AX.fetch_leagues = down
+a.vars["league_mode"].set("Hardcore"); a._league_changed()
+t = [c.kwargs.get("text") for c in hero.create_text.call_args_list][-6:]
+check("unknown" in t and "HC Conquerors of Wraeclast" in t and "298 Ex" not in t, ("offline banner", t))
+m.AX.fetch_leagues = lambda: list(NOW)
+
 m.CONFIG_FILE, m.PR.PriceBook = real_cfg, real_book
 print(f"{ok} checks passed")
