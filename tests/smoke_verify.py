@@ -13,7 +13,7 @@ class Var:
     def set(self,x): self.v=x
     def trace_add(self,*a): pass
 tk=types.ModuleType("tkinter"); ttk=types.ModuleType("tkinter.ttk")
-for n in ("Frame","Label","Canvas","Text","Toplevel","Listbox","Button"): setattr(tk,n,W)
+for n in ("Frame","Label","Canvas","Text","Toplevel","Listbox","Button","Entry"): setattr(tk,n,W)
 tk.Toplevel=type("Top",(W,),{})
 tk.Tk=W
 for n in ("BooleanVar","IntVar","DoubleVar","StringVar"): setattr(tk,n,Var)
@@ -59,6 +59,7 @@ def stuck_copy(t):
 pc.copy=stuck_copy
 GAME=Game([])
 import poe2_roller as m
+import tempfile; m.DATA_DIR = tempfile.mkdtemp(); m.CONFIG_FILE = os.path.join(m.DATA_DIR, "config.json")   # its own settings: tests run side by side
 m.time.sleep=lambda s: None
 a=m.App(); a._sleep=lambda ms: None
 a.clog.enabled = False   # tests never write a craft log

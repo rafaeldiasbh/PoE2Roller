@@ -55,6 +55,12 @@ Start / Pause / Stop sit in one row, equal width, Start on the left. Button text
 
 - Entries / spinboxes / comboboxes: FIELD background, TEXT, BORDER outline that turns gold on focus.
 - Mouse wheel does NOT change spinboxes or comboboxes (it scrolls the page instead).
+- A number with a few places (Fast mode's speed): `Slider`, gold up to the knob, a dot for each place, arrow keys work, the wheel scrolls the page. What the
+  place means stands above it on the right, what it leads to in a MUTED line under it.
+- A choice of two to four that stay visible (Upgrades: Damage / Both / Survivability): small labels side by side, 1 px BORDER, the chosen one `#3a2f1b` with gold text.
+- What stands behind a number: a little arrow `▸` / `▾` in ACCENT before the name (`_why_arrow`, `_why_show`). All start closed, a click opens a box under the row: `#171a20` with a
+  BORDER edge, small gold heads (NEW, CHANGED, GONE, YOUR NUMBERS), the same columns as the row, "–" where a stat changes nothing. A button inside a line: `Small.TButton`.
+- Boxes most players never need (Upgrades: own goals) stay behind one button in the card's corner; what they decide is visible without them.
 - Combobox drop-down list: FIELD bg, selection gold with dark text.
 - Checkbuttons / radiobuttons: 17 px indicator, FIELD when off, gold when on.
 - Treeview: FIELD rows 24 px high, gold Semibold headings on CARD.
@@ -62,7 +68,10 @@ Start / Pause / Stop sit in one row, equal width, Start on the left. Button text
 
 ## Layout
 
-- Window ~1020x940, centred, never larger than the screen (`fit_window`). Optional always-on-top.
+- Window 1300x940, centred, never larger than the screen (`fit_window`). Optional always-on-top.
+- Letters grow with Windows' display scaling (125%, 150%), pixels don't: multiply widths and row heights by
+  `ui_scale(self)`. Lists in a window that can get narrow: `fit_columns`. Pack the scroll bar and the main button first.
+  Check with tests/smoke_window.py (needs a real window).
 - `ttk.Notebook` tabs across the top, tab labels padded with two spaces each side ("  Settings  ").
   Tabs: CARD bg with MUTED text; selected tab FIELD bg with gold text.
 - Each tab is a `ScrollFrame` (scrolls only when the window is too short) with 18x16 padding.
@@ -79,8 +88,11 @@ Start / Pause / Stop sit in one row, equal width, Start on the left. Button text
 
 `fit_window`, `Tooltip` (dark popup, gold 1 px border, wraps at 330 px, 350 ms delay),
 `InfoIcon` (17 px round "i", MUTED, turns gold on hover, click shows tooltip),
-`tipped(parent, cls, tip, **kw)` (widget + info icon), `ScrollFrame`, `App._card`, `App._stat`,
+`tipped(parent, cls, tip, **kw)` (widget + info icon), `ScrollFrame`, `ItemCell` (an item in a list: name, small marks
+beside it, notes under it; keeps to its column's width, so nothing is cut off), `App._card`, `App._stat`,
 `App._tab` (new scrolling tab), `App._textbox`, `App._log`.
+A text that wraps at the room it gets: `_fit_wrap(label)`, or `wraps_in(label)` for a label that fills its cell. Never set `wraplength` from the label's own `<Configure>` without it: at some
+width the page jumps up and down without end.
 
 ## Wording style
 

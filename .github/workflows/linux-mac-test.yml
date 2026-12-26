@@ -1,0 +1,71 @@
+name: Linux and Mac test
+
+# Builds the Safe edition for Linux and Mac on GitHub's own machines and tries it there. Runs only for the branch linux-mac-test, never for main.
+# It publishes no download: those are in a project of their own (owner's decision, 23 Dec 2026: no Windows player may take the wrong file).
+# The pictures and what the tests said go on the same branch, in test-results.
+on:
+  push:
+    branches: [linux-mac-test]
+
+concurrency:
+  group: linux-mac-test
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:                                    # the same code runs there: nothing may have changed for it
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -r requirements.txt
+      - run: python tests/run_all.py
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, name: linux}   # an old one on purpose: a program made here also runs on newer systems
+          - {os: macos-15, name: mac15}           # Apple's chips, like the Macs the game runs on. All taken? The job gives up after 15 minutes
+          - {os: macos-26, name: mac26}
+          - {os: macos-15-intel, name: mac15intel}   # the same window; only for looking
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - if: matrix.name == 'linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb openbox xclip x11-xkb-utils x11-xserver-utils imagemagick xdotool dbus-x11
+      - run: pip install pyperclip pynput lupa pyinstaller pillow fonttools
+      - name: Tests
+        run: |
+          mkdir -p results
+          python tests/smoke_desktop.py 2>&1 | tee results/smoke_desktop.txt
+          python tests/run_all.py 2>&1 | tee results/all_tests.txt || true
+      - name: Build
+        run: python tools/build_safe.py
+      - name: Try it
+        run: bash tools/try_build.sh results 2>&1 | tee results/try.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.name }}
+          path: results
+
+  results:
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: results-*, path: test-results}
+      - name: Pictures and test output, on the same branch
+        run: |
+          git add -A test-results
+          git -c user.name=github-actions -c user.email=github-actions@github.com commit -qm "Test results of $(git rev-parse --short HEAD)"
+          git push -q

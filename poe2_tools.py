@@ -2,7 +2,8 @@
 
 Facts used here (checked against the game data export and poe2db):
 - Stash search is case-insensitive and takes a regular expression. Quoted groups are ANDed, '|' inside quotes is OR,
-  a leading '!' in a group excludes. The box has a character limit (newer sources say 250, older 50: settable).
+  a leading '!' in a group excludes. The box takes 250 characters since 0.5.0 (50 before): settable. How it reads an
+  item, with the sources: the top of poe2_regex.py.
 - Waystone mods carry bonus stats (waystones found, item rarity, pack size, magic and rare monsters, monster
   effectiveness); the waystone header shows the totals.
 """
@@ -35,6 +36,20 @@ def num_ge(n):
     alts.append(r"\d{%d,}" % (len(s) + 1))
     # n itself also covers values that only differ in later digits being larger (handled by the alternatives)
     return "(" + "|".join(alts) + ")"
+
+
+def num_ge_dec(x):
+    """num_ge for stats that roll decimals: 0.49 -> (0\\.(49|[5-9])|<1 or more>). The digits after a match are left to
+    the text that follows, so "0.5" and "0.52" both count."""
+    whole, frac = f"{x:.2f}".split(".")
+    frac = frac.rstrip("0")
+    if not frac:
+        return num_ge(int(whole))
+    alts = [frac]
+    for i, d in enumerate(frac):
+        if d != "9":
+            alts.append(frac[:i] + ("9" if d == "8" else f"[{int(d) + 1}-9]"))
+    return f"({whole}\\.({'|'.join(alts)})|{num_ge(int(whole) + 1)[1:-1]})"
 
 
 _SAFE = re.compile(r"^[a-z][a-z ]*[a-z]$")
@@ -147,6 +162,8 @@ class MapMods:
         others = [o["tiers"][0]["text"].lower() for o in self.fams if o["key"] != key and
                   not (o["templates"] & f["templates"])]
         others += [v.lower() for v in HEADER_LABELS.values()] + COMMON_LINES
+        others += [f'{{ {o["kind"]} modifier "{t["name"]}" (tier:'.lower() for o in self.fams if o["key"] != key
+                   for t in o["tiers"]]                       # the game searches the mods' names too (0.5.0)
         best = None
         for part in f["tiers"][0]["text"].split(" / "):
             for seg in re.split(r"[-+\d.()%]+", part):       # never across a number
@@ -236,54 +253,85 @@ def _range_union(tiers):
 # ---------------------------------------------------------------------------------------------------------------
 
 
+_NUMBERS = re.compile(r"\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)|(\d+(?:\.\d+)?)")
+
+
+def _own_words(before, after, others):
+    """(words before the number, words after it) that no other stat of the item type has around a number, as short as
+    can be, or None. others: templates of the other stats' lines."""
+    whole, text = after.strip(), before.rstrip("+-")
+    for k in range(2 if text else 0, len(text) + 1):           # "h 8(": without the h, "6.8(6-6.9)" would do too
+        lead = text[-k:] if k else ""
+        if lead.startswith(" "):                               # the game drops a space at the start of a quoted part
+            continue
+        sign = before[len(text):] if k else ""
+        tails = [o[m.end():] for o in others for m in re.finditer(re.escape(lead + sign + "#"), o)]
+        if any(whole in x for x in tails):
+            continue                                           # even all the words after it aren't enough
+        for n in range(min(3, len(whole)), len(whole) + 1):
+            for i in range(len(after) - n + 1):
+                piece = after[i:i + n]
+                if piece == piece.strip() and not any(piece in x for x in tails):
+                    return lead + sign, piece
+    return None
+
+
 def stat_regex(fam, tiers, families):
-    """Search text for one stat at these tiers: a number of one of its lines at least the lowest allowed roll,
-    plus the shortest following text that no other stat of this item type has (the most unique line is used).
-    None if the stat has no number."""
+    """Search text for one stat at these tiers: a number at least as high as their lowest roll, then the shortest words
+    that tell the stat from the others of this item type (also_finds says which it still can't tell apart).
+    The game searches the text with the roll ranges in it since 0.5.0: "+230(225-250) to maximum Life". The ( right
+    after the number makes sure it is the roll itself and not the end of its range. None if the stat has no number."""
     rows = fam.rows(tiers)
     if not rows:
         return None
-    others = set()
-    for f in families:
-        if f is fam:
-            continue
-        for r in f.rows(("T1", "T2")):
-            others |= {template(x) for x in r["Mod"].split(" / ")}
-    nlines = len(rows[0]["Mod"].split(" / "))
+    clash = {template(x) for f in families if f is not fam for r in f.rows(("T1", "T2")) for x in r["Mod"].split(" / ")}
+    plain = lambda x: re.escape(x).replace("\\ ", " ")
     best = None
-    for li in range(nlines):
-        lows = []
+    for li in range(len(rows[0]["Mod"].split(" / "))):
+        t = template(rows[0]["Mod"].split(" / ")[li])
+        if "#" not in t:
+            continue
+        slot = 1 if "# to #" in t else 0          # "Adds 1 to 202 Lightning Damage": the second number tells tiers apart
+        lows, ranges, decimal = [], [], "per second" in t
         for r in rows:
             parts = r["Mod"].split(" / ")
-            if li >= len(parts):
+            nums = _NUMBERS.findall(parts[li]) if li < len(parts) and template(parts[li]) == t else []
+            if len(nums) <= slot:
                 lows = None
                 break
-            m = re.search(r"\((-?\d+)-(-?\d+)\)|(\d+)", parts[li])
-            if not m:
-                lows = None
-                break
-            lows.append(min(abs(int(m.group(1))), abs(int(m.group(2)))) if m.group(1) else int(m.group(3)))
+            a, b, one = nums[slot]
+            ranges.append(bool(a))
+            decimal = decimal or "." in a + b + one
+            lows.append(min(abs(float(a)), abs(float(b))) if a else float(one))
         if not lows:
             continue
-        t = template(rows[0]["Mod"].split(" / ")[li])
-        before, after = t.split("#", 1)
-        lead = before[-1:] if before[-1:] in ("+", "-") else ""
-        clash = [o for o in others if o != t]
-        piece, unique = after, False
-        for k in range(3, len(after) + 1):
-            cand = after[:k]
-            if cand.endswith(" "):
-                continue
-            if not any(("#" + cand) in o for o in clash):
-                piece, unique = cand, True
-                break
-        if not unique and t in others:
-            unique = False
-        rx = (re.escape(lead) if lead else "") + num_ge(min(lows)) + re.escape(piece).replace("\\ ", " ")
-        score = (not unique, len(rx))
+        words = t.split("#")
+        before, after = words[slot], words[slot + 1]
+        found = _own_words("" if slot else before, after, clash - {t})
+        lead, piece = found or ("" if slot else before[-2:].lstrip(), after.strip())
+        number = num_ge_dec(min(lows))
+        if all(ranges) and not decimal:
+            rx = plain(lead) + number + r"\(.*" + plain(piece)
+        else:                                     # a tier without a range, or 0.52(0.5-0.6): the sign or start holds it
+            if not lead:
+                lead = before[-1:] if before[-1:] in ("+", "-") else "to " if slot else ""
+            start = plain(lead) if lead else "\\s" if before else "^"
+            rx = start + number + ".*" + plain(piece)
+        score = (not found, len(rx))
         if best is None or score < best[0]:
             best = (score, rx)
     return best[1] if best else None
+
+
+def finds(rx, text):
+    """Can this stat_regex text light up a mod, by its best roll? text: its lines, "Adds (16-24) to (28-42) Fire Damage"."""
+    top = _NUMBERS.sub(lambda m: f"{m.group(2)}{m.group(0)}" if m.group(1) else m.group(0), text)
+    return any(re.search(rx, line, re.I) for line in top.split(" / "))
+
+
+def also_finds(rx, fam, families):
+    """The other stats of the item type that a stat_regex text can light up too, by the best roll of their T1 and T2."""
+    return [f for f in families if f is not fam and any(finds(rx, r["Mod"]) for r in f.rows(("T1", "T2")))]
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -407,12 +455,41 @@ def run_slots(steps):
     return out
 
 
+def omen_on(data, size):
+    """Does the game's red border lie around the middle of this picture, so is the omen there switched on? data: size x size points of 4
+    bytes (blue, green, red, nothing), row by row. Looks left, right, up and down for a red line; with a neighbour's border only one of
+    them is there. Measured in the game (docs/crafting_mechanics.md, "Omens")."""
+    mid, near = size // 2, 8
+
+    def red(x, y):
+        i = (y * size + x) * 4
+        return data[i + 2] > 95 and data[i + 2] - data[i + 1] > 50 and data[i + 2] - data[i] > 60      # orange above, dark red below
+
+    def line(dx, dy):
+        for d in range(4, mid):
+            if sum(red(mid + dx * d + k * abs(dy), mid + dy * d + k * abs(dx)) for k in range(-near, near + 1)) >= 12:
+                return d
+        return 0
+
+    left, right, up, down = line(-1, 0), line(1, 0), line(0, -1), line(0, 1)
+    if not (left and right and down):
+        return False
+    wide = left + right                              # a cell is a square; the item's own text box can hide the upper line
+    return abs(up + down - wide) <= wide * 0.15 if up else down <= wide
+
+
+def points_changed(a, b, size):
+    """How many points of the lower half are different in two pictures of the same spot (the item's text box is above it)."""
+    return sum(abs(a[i] - b[i]) > 60 for i in range(size // 2 * size * 4 + 2, min(len(a), len(b)), 4))
+
+
 def item_state(text):
     """What a step needs to know about the copied item: rarity, prefixes/suffixes, how many of each can be
-    removed (not fractured), corrupted."""
-    from poe2_affixes import parse_item
+    removed (not fractured), how many a rare of it can hold, corrupted."""
+    from poe2_affixes import mod_slots, parse_item
     info = parse_item(text)
     st = {"rarity": (info.get("rarity") or "").lower(), "prefix": 0, "suffix": 0,
+          "slots": dict(zip(("prefix", "suffix"), mod_slots(info.get("item_class"), text))),
           "free_prefix": 0, "free_suffix": 0, "advanced": info.get("advanced", False),
           "corrupted": any(l.strip() == "Corrupted" for l in (text or "").splitlines())}
     for b in info.get("blocks", []):
@@ -429,7 +506,7 @@ def can_use(st, item):
     """(True, "") if the step can be used on the item now, else (False, why). Mirrors Planner.apply, so a run
     never spends currency the game would refuse or that the plan didn't mean (it moves on to the next step)."""
     k, tier, side = st.get("kind"), st.get("tier", "Orb"), side_of(st.get("omen"))
-    r, cap = item["rarity"], 3
+    r, slots = item["rarity"], item.get("slots") or {"prefix": 3, "suffix": 3}
     n = item["prefix"] + item["suffix"]
     free = item["free_prefix"] + item["free_suffix"]
     if item.get("corrupted"):
@@ -446,8 +523,8 @@ def can_use(st, item):
         if r != "rare":
             return False, "Exalted needs a rare item"
         if side:
-            return (item[side] < cap, f"no open {side} slot")
-        return (n < 6, "the item already has 6 mods")
+            return (item[side] < slots[side], f"no open {side} slot")
+        return (n < sum(slots.values()), f"the item already has {n} mods")
     if k in ("Chaos", "Annulment"):
         if k == "Chaos" and r != "rare":
             return False, "Chaos needs a rare item"
@@ -527,22 +604,33 @@ def scan_row(res, min_t1=1, cls_filter=""):
             "advanced": res.get("advanced", False)}
 
 
-def keeper_search(rows, limit=250):
-    """Stash search text that highlights the keepers by their item names (a rare's name is its own; a magic
-    item's name carries its mods). Best keepers first (most T1, then T2) until the character limit.
-    Returns (text, how many keepers it covers, how many keepers there are)."""
-    keep = sorted((r for r in rows if r.get("keep") and r.get("name")),
-                  key=lambda r: (-r.get("t1", 0), -r.get("t2", 0)))
-    names = []
-    for r in keep:
+def keeper_searches(rows, limit=250):
+    """[(stash search text, how many keepers it lights up)]: by their item names (a rare's name is its own; a magic item's name carries
+    its mods), the best keepers first (most T1, then T2), each text within the character limit. A name that is too long alone is left out."""
+    names = {}
+    for r in sorted((r for r in rows if r.get("keep") and r.get("name")), key=lambda r: (-r.get("t1", 0), -r.get("t2", 0))):
         n = re.sub(r"([.*+?()\[\]{}|^$\\])", r"\\\1", r["name"].lower())
-        if n in names:
-            continue
-        if len('"' + "|".join(names + [n]) + '"') > limit:
-            break
-        names.append(n)
-    covered = sum(1 for r in keep if re.sub(r"([.*+?()\[\]{}|^$\\])", r"\\\1", r["name"].lower()) in names)
-    return ('"' + "|".join(names) + '"') if names else "", covered, len(keep)
+        names[n] = names.get(n, 0) + 1
+    out, now = [], []
+    for n in [n for n in names if len(n) + 2 <= limit] + [None]:
+        if now and (n is None or len("|".join(now + [n])) + 2 > limit):
+            out.append(('"' + "|".join(now) + '"', sum(names[x] for x in now)))
+            now = []
+        now.append(n)
+    return out
+
+
+def keeper_search(rows, limit=250):
+    """The first of keeper_searches: (text, how many keepers it covers, how many keepers there are)."""
+    parts = keeper_searches(rows, limit)
+    return (parts[0] if parts else ("", 0)) + (sum(1 for r in rows if r.get("keep") and r.get("name")),)
+
+
+def craft_picks(rows, most=5):
+    """The few scanned items most worth crafting on, the best first. level, wants, room: what Appraise's built-in lists say about each
+    (App._sc_judge): "look" before "maybe", then more stats players want, better tiers, more room."""
+    ok = [r for r in rows if r.get("level") in ("look", "maybe")]
+    return sorted(ok, key=lambda r: (r["level"] != "look", -len(r["wants"]), sum(r["wants"]), -r["room"]))[:most]
 
 
 def same_item(cell, text, seen):
@@ -570,10 +658,12 @@ def orb_price_name(kind, tier):
 class Planner:
     """Monte Carlo of a crafting route on one base. Every allowed mod is equally likely (the real weights are
     hidden), so results are a best case. steps: [{"kind", "tier", "omen", "repeat", "max", "essence"}],
-    where essence is the index of the target stat the essence guarantees."""
+    where essence is the index of the target stat the essence guarantees. slots: (prefixes, suffixes) a rare of this
+    base can hold (ModPool.slots)."""
 
-    def __init__(self, pool_one, targets, need, ilvl=82, des_pool=None, seed=None, vaal=None):
+    def __init__(self, pool_one, targets, need, ilvl=82, des_pool=None, seed=None, vaal=None, slots=(3, 3)):
         self.rng = random.Random(seed)
+        self.slots = dict(zip(("prefix", "suffix"), slots))
         # Vaal step: {"pool": enchantment ids this base can get, "targets": wanted ids, "socket": weapon/armour}
         self.vaal = vaal or {}
         self.vaal_targets = set(self.vaal.get("targets") or ())
@@ -609,8 +699,8 @@ class Planner:
         return not self.vaal_targets or item.get("ench") in self.vaal_targets
 
     def _add(self, item, step_kind, tier, side=None, src=None):
-        cap = 3 if item["rarity"] == "rare" else 1
-        kinds = [k for k in ("prefix", "suffix") if sum(1 for m in item["mods"] if m[5] == k) < cap]
+        cap = self.slots if item["rarity"] == "rare" else {"prefix": 1, "suffix": 1}
+        kinds = [k for k in ("prefix", "suffix") if sum(1 for m in item["mods"] if m[5] == k) < cap[k]]
         if side:
             kinds = [k for k in kinds if k == side]
         groups = set()
@@ -685,7 +775,7 @@ class Planner:
             item["rarity"] = "rare"
             return self._add(item, k, tier, side) or True
         if k == "Exalted":
-            if r != "rare" or n >= 6:
+            if r != "rare" or n >= sum(self.slots.values()):
                 return False
             ok = self._add(item, k, tier, side)
             if st.get("omen", "").startswith("Greater"):
@@ -728,8 +818,7 @@ class Planner:
             groups = set()
             for x in item["mods"]:
                 groups |= set(x[4])
-            cap = 3
-            if set(m[4]) & groups or sum(1 for x in item["mods"] if x[5] == kind) >= cap:
+            if set(m[4]) & groups or sum(1 for x in item["mods"] if x[5] == kind) >= self.slots[kind]:
                 return True                 # can't add (the game would refuse; counted as a wasted try)
             item["mods"].append(tuple(m) + (kind,))
             return True
@@ -768,7 +857,7 @@ class Planner:
             item["locked"] = set(item["locked"]) | {self.rng.choice(item["mods"])[1]}
             return True
         if k == "Desecrate":
-            if r != "rare" or n >= 6:
+            if r != "rare" or n >= sum(self.slots.values()):
                 return False
             return self._add(item, k, tier, side, src=self.des if (self.des["prefix"] or self.des["suffix"])
                              else {"prefix": self.pool["prefix"], "suffix": self.pool["suffix"]})

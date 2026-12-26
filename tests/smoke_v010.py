@@ -25,17 +25,26 @@ log.end_run("STOPPED", 0)
 log.start_run("Chaos spam", "Bows", "", "T1 phys", 1, 50)
 log.end_run("STOPPED", 0)                       # nothing used: no row
 runs = log.runs()
-check(len(runs) == 2 and runs[0]["uses"] == "2" and runs[1]["uses"] == "3", "runs logged with their uses")
+check(len(runs) == 2 and runs[0]["uses"] == "1" and runs[1]["uses"] == "3", "runs logged with their uses: not the click the game missed")
 rolls = log.rolls()
 check(len(rolls) == 5 and rolls[0]["added"] == "P|Merciless|1" and rolls[1]["changed"] == "0",
       "rolls: added mods and unchanged rolls")
 sm = CL.summary(runs)
-check(len(sm) == 1 and sm[0]["runs"] == 2 and sm[0]["hits"] == 1 and sm[0]["uses"] == 5 and sm[0]["per_hit"] == 5.0
+check(len(sm) == 1 and sm[0]["runs"] == 2 and sm[0]["hits"] == 1 and sm[0]["uses"] == 4 and sm[0]["per_hit"] == 4.0
       and sm[0]["estimate"] == 110.0, "summary: real uses per hit vs average estimate")
 mc = CL.mod_counts(rolls)
 check(mc[("Bows", "Prefix", "Merciless", "1")] == 1 and mc[("Bows", "Suffix", "of Renown", "2")] == 3, "mod counts")
 check(CL.mods_of('{ Fractured Prefix Modifier "Merciless" (Tier: 1) — x }') == [("Prefix", "Merciless", 1)],
       "fractured headers read")
+# the averages (found 23 Dec 2026): an item that had the stats already is no craft of 0 orbs, and "Stop at" is part of the goal
+log.start_run("Chaos spam", "Bows", "", "T1 phys", 1, 50)
+log.end_run("MATCH FOUND", 1)
+check(len(log.runs()) == 2, "a finished item under the position: nothing was crafted, so no row")
+old_row = dict(runs[0], uses="0", hits="1")
+check(CL.summary(runs + [old_row])[0]["per_hit"] == 4.0, "rows like that from older versions don't count either")
+two = [dict(runs[0], goal="T1 phys + T1 speed", need="1", uses="20", hits="1")] * 5 + [dict(runs[0], goal="T1 phys + T1 speed", need="2", uses="300", hits="0")]
+rows = {g["goal"]: (g["runs"], g["per_hit"]) for g in CL.summary(two)}
+check(rows == {"T1 phys + T1 speed (stop at 1)": (5, 20.0), "T1 phys + T1 speed (stop at 2)": (1, None)}, rows)
 log.enabled = False
 log.roll("x", "y", B, B)
 check(len(log.rolls()) == 5, "logging off writes nothing")
@@ -51,10 +60,27 @@ check(AL.wanted("hit", "Hits only") and not AL.wanted("end", "Hits only") and AL
       "alert setting")
 check(AL.valid_webhook("https://discord.com/api/webhooks/1/abc") and not AL.valid_webhook("https://evil.com/x"),
       "only Discord webhooks")
-ps = AL.toast_script("It's done", "a 'b' c")
-check("'It''s done'" in ps and "'a ''b'' c'" in ps, "notification text quoted safely")
+# text from other players (the item in a whisper) is only ever data: PowerShell also takes the curly quotes as the end of a text
+import base64, re
+NASTY = "Ring\u2019 + (6*7) + \u2018x ' \u201a \u201b \u201c \u201d \" ` $(6*7) \r\n; 6*7 #"
+code = AL.toast_script("Buyer: " + NASTY, NASTY, AL.APP_ID)
+check(code.isascii() and "6*7" not in code and not re.search("[\u2018-\u201f]", code), ("a stranger's words never stand in the program", code))
+check(base64.b64encode(("Buyer: " + NASTY).encode()).decode() in code and base64.b64encode(NASTY.encode()).decode() in code, "the note still says all of it")
+if sys.platform.startswith("win"):                                     # the release build runs this on Windows, with the real PowerShell
+    import subprocess
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.b64encode((
+        "[Console]::OutputEncoding = [Text.Encoding]::ASCII\n[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(" + AL.ps_text(NASTY) + ")))"
+        ).encode("utf-16-le")).decode()], capture_output=True, text=True, timeout=60)
+    check(base64.b64decode(r.stdout.strip()).decode() == NASTY, ("PowerShell reads it back word for word and runs none of it", r.stdout, r.stderr[-300:]))
+ran = []
+AL.mac_note("Buyer: x\\", '" & (do shell script "date") & "', run=lambda cmd, **k: ran.append(cmd))
+check(ran and "date" not in ran[0][2] and ran[0][-2:] == ["Buyer: x\\", '" & (do shell script "date") & "'], ("a Mac gets the words beside the program too", ran))
+sent = []
+AL.urllib.request.urlopen, keep = (lambda req, **k: sent.append(json.loads(req.data)) or __import__("io").BytesIO()), AL.urllib.request.urlopen
+AL._discord("https://discord.com/api/webhooks/1/a", "Buyer: @everyone", "hi"); AL.urllib.request.urlopen = keep
+check(sent and sent[0].get("allowed_mentions") == {"parse": []}, ("a stranger's words can't ping your Discord", sent))
 ps2 = AL.toast_script("t", "x", AL.APP_ID)
-check("CreateToastNotifier('RollsOfExile.Alerts')" in ps2 and "'SETTING=' + $notifier.Setting" in ps2,
+check(f"CreateToastNotifier({AL.ps_text('RollsOfExile.Alerts')})" in ps2 and "'SETTING=' + $notifier.Setting" in ps2,
       "notification sent under the program's own name, and Windows' setting printed")
 check(AL.toast_problem("SETTING=Enabled\n") == "" and AL.toast_problem("") == "", "no problem when Windows takes it")
 check("switched off for Rolls of Exile" in AL.toast_problem("SETTING=DisabledForApplication"),
@@ -149,8 +175,8 @@ check(fq["query"]["type"] == "Gemini Bow" and [f["value"]["min"] for f in st] ==
 fq1, _, _ = TR.finished_query("Bows", "Gemini Bow", 82, g + [TR.tier_line("(25-29)% increased Critical Hit Chance")],
                               1, idx, True)
 grp = fq1["query"]["stats"]
-check(len(grp) == 1 and grp[0]["type"] == "count" and grp[0]["value"]["min"] == 1 and len(grp[0]["filters"]) == 3,
-      "any 1 of 3 stats: one count group")
+check(len(grp) == 1 and grp[0]["type"] == "count" and grp[0]["value"]["min"] == 1 and [f["id"][-4:] for f in grp[0]["filters"]] == ["4228", "7635", "1675", "6951"],
+      "any 1 of 3 stats: one count group; the crit the site has twice with both, an item has one of them")
 bq = TR.base_query("Gemini Bow", 82)
 check(bq["query"]["filters"]["misc_filters"]["filters"]["ilvl"]["min"] == 82, "base query with item level")
 
@@ -172,7 +198,9 @@ total, ps = cl.prices(bq, "Conquerors of Wraeclast")
 check(total == 15 and len(ps) == 10 and calls[0][0] == "POST" and "Conquerors%20of%20Wraeclast" in calls[0][1]
       and calls[1][1].endswith("query=Q1&realm=poe2") and calls[1][1].count(",") == 9, "search then fetch 10")
 check(calls[0][2].startswith("RollsOfExile/0.10.0"), "identifies itself to the trade site")
-check(slept and slept[-1] >= 9, "nearly used-up rate window: waits before the next request")
+check(max(slept) < 2, "searches nearly used up: the site counts fetches apart, they go on")
+cl.search(bq, "Conquerors of Wraeclast")
+check(slept[-1] >= 7, "nearly used-up rate window: waits before the next search")
 def busy(req, timeout=20):
     raise urllib.error.HTTPError(req.full_url, 429, "Too Many", {"Retry-After": "30"}, io.BytesIO(b""))
 cl2 = TR.TradeClient("0.10.0", opener=busy, sleep=lambda s: None)

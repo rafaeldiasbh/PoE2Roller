@@ -1,0 +1,50 @@
+name: Linux and Mac
+
+# Only in the project for Linux and Mac (tools/export_linux_mac.py makes what's in it): builds each file, starts it, and puts it on the page of
+# v<APP_VERSION>. Each system on its own: one that fails or waits doesn't hold up the other. A file that is already there stays as it is.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: linux-mac
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: github.repository == 'Tooshort14/RollsOfExile-Linux-Mac'      # never in the Windows project
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, name: linux}   # an old one on purpose: a program made here also runs on newer systems
+          - {os: macos-15, name: mac}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - if: matrix.name == 'linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb openbox xclip x11-xkb-utils x11-xserver-utils imagemagick xdotool dbus-x11
+      - run: pip install pyperclip pynput lupa pyinstaller pillow fonttools
+      - run: python tests/smoke_desktop.py
+      - run: python tools/build_safe.py
+      - name: Try it
+        run: |
+          mkdir -p results
+          bash tools/try_build.sh results 2>&1 | tee results/try.txt
+          grep -q "It runs." results/try.txt
+      - name: Put it on the page
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          v=v$(sed -n 's/^APP_VERSION = "\(.*\)".*/\1/p' poe2_roller.py)
+          gh release view "$v" > /dev/null 2>&1 || gh release create "$v" --target "$GITHUB_SHA" --latest \
+            --title "Rolls of Exile Safe $v for Linux and Mac (test version)" --notes-file docs/linux-mac-release.md || sleep 20
+          have=$(gh release view "$v" --json assets --jq '.assets[].name')
+          for f in dist/RollsOfExile-Safe-*; do
+            if echo "$have" | grep -qx "$(basename "$f")"; then echo "$(basename "$f") is already there."; else gh release upload "$v" "$f"; fi
+          done

@@ -12,7 +12,7 @@ class Var:
     def set(self,x): self.v=x
     def trace_add(self,*a): pass
 tk=types.ModuleType("tkinter"); ttk=types.ModuleType("tkinter.ttk")
-for n in ("Frame","Label","Canvas","Text","Toplevel","Listbox","Button"): setattr(tk,n,W)
+for n in ("Frame","Label","Canvas","Text","Toplevel","Listbox","Button","Entry"): setattr(tk,n,W)
 tk.Tk=W
 for n in ("BooleanVar","IntVar","DoubleVar","StringVar"): setattr(tk,n,Var)
 for n in ("Style","Frame","Label","Button","Entry","Spinbox","Combobox","Checkbutton","Radiobutton","Notebook","Scrollbar","Progressbar","Treeview"): setattr(ttk,n,W)
@@ -46,6 +46,7 @@ class Game:
         clip["t"]=BASE+'{ Suffix Modifier "of Renown" (Tier: 2) — Speed }\n15(14-16)% increased Attack Speed (fractured)\n'+ROLLS[s.i]
 
 import poe2_roller as m, random, json
+import tempfile; m.DATA_DIR = tempfile.mkdtemp(); m.CONFIG_FILE = os.path.join(m.DATA_DIR, "config.json")   # its own settings: tests run side by side
 AXm=m.AX
 rng=random.Random(5)
 d=AXm.AffixData(); pool=(lambda P: P.data["Wands"][P.best_variant("Wands", []) or P.variants("Wands")[0]])(AXm.ModPool())

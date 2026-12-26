@@ -69,13 +69,14 @@ class CraftLog:
         return rid
 
     def roll(self, tool, currency, before, after, changed=True):
-        """One orb (or essence...) used: what the item looks like after it, and the mods it gained."""
+        """One orb (or essence...) used: what the item looks like after it, and the mods it gained. changed: False when the game missed
+        the click: the orb is still there and doesn't count as used."""
         if not self.enabled:
             return
         try:
             b, a = mods_of(before), mods_of(after)
             added = [m for m in a if m not in b]
-            if self.run is not None:
+            if self.run is not None and changed:
                 self.run["uses"] += 1
             self._append(self.rolls_path, ROLL_FIELDS, {
                 "time": time.strftime("%Y-%m-%d %H:%M:%S"), "run": (self.run or {}).get("run", ""), "tool": tool,
@@ -85,13 +86,19 @@ class CraftLog:
         except OSError:
             pass
 
+    def unread(self, n):
+        """Orbs whose rolls weren't read (Fast mode). They count as used, but not as rolls: of those only the hits are read, and the odds seen
+        would come out far too good."""
+        if self.enabled and self.run is not None:
+            self.run["uses"] += n
+
     def end_run(self, result, hits=0):
         if not self.enabled or self.run is None:
             return
         r, self.run = self.run, None
         r.update(ended=time.strftime("%Y-%m-%d %H:%M:%S"), result=result, hits=hits)
-        if not r["uses"] and not hits:
-            return                          # nothing happened: not worth a row
+        if not r["uses"]:
+            return                          # nothing was used: an item that had the stats already isn't a craft
         try:
             self._append(self.runs_path, RUN_FIELDS, r)
         except OSError:
@@ -120,11 +127,17 @@ class CraftLog:
 
 
 def summary(runs):
-    """Per tool + item type + goal: runs, hits, uses, real uses per hit and the average estimate. The real figure
-    only counts runs that ended (a run you stopped by hand still counts its uses: they were spent)."""
+    """Per tool + item type + goal (with its "Stop at"): runs, hits, uses, real uses per hit and the average estimate. A run
+    you stopped by hand still counts its uses: they were spent. Rows without one (older versions wrote them for items that
+    had the stats already) don't count."""
     groups = {}
     for r in runs:
-        key = (r.get("tool", ""), r.get("item_class", ""), r.get("goal", ""))
+        goal, need = r.get("goal", ""), r.get("need", "")
+        if str(r.get("uses") or "0") == "0":
+            continue
+        if need and " + " in goal:
+            goal += f" (stop at {need})"
+        key = (r.get("tool", ""), r.get("item_class", ""), goal)
         g = groups.setdefault(key, {"tool": key[0], "item_class": key[1], "goal": key[2], "runs": 0, "hits": 0,
                                     "uses": 0, "est": []})
         g["runs"] += 1

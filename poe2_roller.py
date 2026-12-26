@@ -4,6 +4,13 @@ Rolls of Exile (formerly PoE2 Roller) - crafting helper for Path of Exile 2.
 Tabs: Chaos spam (use Chaos Orbs on one item until it has the T1/T2 stats you picked), Settings.
 Look: claude/ui-style.md. Mod data and matching: poe2_affixes.py.
 """
+import sys
+
+if "--pob-engine" in sys.argv[1:] and __name__ == "__main__":     # the packed app starts itself once more for the damage check: only the engine, no window
+    import poe2_engine
+    poe2_engine.serve()
+    sys.exit()
+
 import json
 import os
 import math
@@ -15,6 +22,7 @@ import tempfile
 import threading
 import time
 import tkinter as tk
+from collections import Counter
 from tkinter import ttk
 
 import poe2_affixes as AX
@@ -37,6 +45,17 @@ import poe2_luck as LK
 import poe2_vaal as VA
 import poe2_pobcraft as PC
 import poe2_appraise as AP
+import poe2_regex as RX
+import poe2_fast as FM
+import poe2_bench as BN
+import poe2_voice as VO
+import poe2_trust as TU
+import poe2_keys as KY
+import poe2_desktop as DK
+import poe2_ears as EA
+import poe2_engine as EN
+import poe2_upgrades as UG
+import poe2_why as WY
 
 # Game input. Missing libraries leave the window usable and say what to do.
 INPUT_ERROR = None
@@ -44,10 +63,10 @@ from poe2_edition import EDITION
 SAFE = EDITION == "safe"
 # Pages that click or type in the game. The Safe edition builds them (other pages share their settings) but
 # never shows them, and every function that sends input refuses to run (see App._no_input).
-AUTO_PAGES = ("Chaos spam", "Transmute & Augment", "Waystone roller", "Stash scanner")
+AUTO_PAGES = ("Chaos spam", "Transmute & Augment", "Waystone roller", "Forgemaster's Bench", "Stash scanner")
 # Pages the Safe edition also hides: Net worth only gets items from the Stash scanner, and the Custom route is the
 # older second planner (its Run in game card is Full-only anyway). Built, never listed.
-SAFE_HIDDEN = AUTO_PAGES + ("Custom route", "Net worth")
+SAFE_HIDDEN = tuple(p for p in AUTO_PAGES if p != "Stash scanner") + ("Custom route", "Net worth")      # it has the Stash sweep instead
 
 try:
     if sys.platform == "win32":
@@ -65,25 +84,37 @@ try:
         import pyautogui
         pyautogui.FAILSAFE = True    # mouse into a screen corner aborts
         pyautogui.PAUSE = 0
+        if sys.platform == "win32":
+            KY.fill_keys(getattr(getattr(pyautogui, "platformModule", None), "keyboardMapping", None))    # a keyboard without Latin letters
     import pyperclip
+    DK.use_clipboard(pyperclip)
     from pynput import keyboard  # only its Listener is used: it hears the player's own key presses
 except Exception as _e:          # pragma: no cover - depends on the PC
-    INPUT_ERROR = (f"Missing library ({_e}). Start the program with Start_RollsOfExile.bat, which installs "
+    INPUT_ERROR = (f"Missing library ({_e}). Start the program with {DK.words()['start']}, which installs "
                    "pyautogui, pyperclip and pynput.")
     pyautogui = pyperclip = keyboard = None
 
 APP_NAME = "Rolls of Exile Safe" if SAFE else "Rolls of Exile"
 TAGLINE = "Your crafting buddy for PoE2."
 FORMERLY = "Formerly PoE2 Roller"           # shown for a few releases after the rename (2026-12-20)
-APP_VERSION = "0.17.0"
+APP_VERSION = "0.23.0"
 IS_MAC = sys.platform == "darwin"
 IS_WIN = sys.platform.startswith("win")
 COPY_KEYS = ("command", "alt", "c") if IS_MAC else ("ctrl", "alt", "c")   # PoE2's advanced item copy
+PLAIN_KEYS = ("command", "c") if IS_MAC else ("ctrl", "c")                # gives the same text (1.0.1): for when another program has the other one
 COPY_NAME = "Cmd+Option+C" if IS_MAC else "Ctrl+Alt+C"
 # How long the copy keys stay down. Pressed and let go with no gap, PoE2 misses the Alt going up and keeps the
 # hovered item's box pinned on screen until Alt is pressed again (seen in the game 2026-12-21; Exiled Exchange 2
 # issue #124 found the same and fixed it with a short hold).
 COPY_HOLD = 0.05
+
+
+TAP = 0.1                     # seconds Shift stays down to make the game drop an orb
+GONE = ("check the game before going on. If it hangs on your mouse, the game missed a click: try larger waits in Settings. "
+        "The last orb isn't counted.")
+# The waits a player can set (Settings > Clicking and reading), and the numbers each box takes.
+WAITS = {"aim_ms": (10, 1000), "action_ms": (10, 5000), "action_max": (10, 5000), "hold_ms": (10, 1000), "copy_ms": (50, 2000),
+         "verify_ms": (300, 5000)}
 
 
 def release_modifiers():
@@ -96,24 +127,184 @@ def release_modifiers():
         pyautogui.keyUp(k)
 
 
-def send_copy():
+def shift_down(corner=False):
+    """corner: also with the mouse in a screen corner (the emergency stop), where pyautogui refuses: see let_go."""
+    if SAFE or pyautogui is None:
+        raise RuntimeError("The Safe edition never presses keys.")
+    old = getattr(pyautogui, "FAILSAFE", True)
+    pyautogui.FAILSAFE = old and not corner
+    try:
+        pyautogui.keyDown("shift")
+    finally:
+        pyautogui.FAILSAFE = old
+
+
+def let_go(key):
+    """Let go of a key that is down. With the mouse in a screen corner (the emergency stop) pyautogui raises before anything
+    it does, also before this, and Ctrl or Alt would stay down in Windows: so the corner doesn't count for this one call."""
+    corner, pyautogui.FAILSAFE = getattr(pyautogui, "FAILSAFE", True), False
+    try:
+        pyautogui.keyUp(key)
+    finally:
+        pyautogui.FAILSAFE = corner
+
+
+def game_at(x, y):
+    """Is the game's window at this spot of the screen? True when that can't be told (only Windows says it)."""
+    if not IS_WIN:
+        return True
+    try:
+        import ctypes
+        from ctypes import wintypes as T
+        u = ctypes.WinDLL("user32")                   # not ctypes.windll: these types are only for here
+        u.WindowFromPoint.argtypes, u.WindowFromPoint.restype = [T.POINT], T.HWND
+        u.GetAncestor.argtypes, u.GetAncestor.restype = [T.HWND, T.UINT], T.HWND
+        u.GetWindowTextW.argtypes = [T.HWND, T.LPWSTR, ctypes.c_int]
+        title = ctypes.create_unicode_buffer(200)
+        u.GetWindowTextW(u.GetAncestor(u.WindowFromPoint(T.POINT(int(x), int(y))), 2), title, 200)
+        return title.value.strip().lower().startswith("path of exile 2")
+    except Exception:
+        return True
+
+
+def game_rect():
+    """The inside of the game's window on the screen (left, top, right, bottom), or None."""
+    if not IS_WIN:
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes as T
+        u = ctypes.WinDLL("user32")
+        u.GetForegroundWindow.restype = T.HWND
+        u.GetWindowTextW.argtypes, u.GetClientRect.argtypes = [T.HWND, T.LPWSTR, ctypes.c_int], [T.HWND, ctypes.POINTER(T.RECT)]
+        u.ClientToScreen.argtypes = [T.HWND, ctypes.POINTER(T.POINT)]
+        win, title = u.GetForegroundWindow(), ctypes.create_unicode_buffer(200)
+        u.GetWindowTextW(win, title, 200)
+        r, p = T.RECT(), T.POINT(0, 0)
+        if not title.value.strip().lower().startswith("path of exile 2") or not u.GetClientRect(win, ctypes.byref(r)) \
+                or not u.ClientToScreen(win, ctypes.byref(p)) or r.bottom < 400:
+            return None
+        return p.x, p.y, p.x + r.right, p.y + r.bottom
+    except Exception:
+        return None
+
+
+def screen_part(x, y, half):
+    """The screen from half a side left of and above a spot to half a side right of and below it: 4 bytes a point (blue, green, red,
+    nothing), row by row. None where it can't be read (only Windows does it without more software)."""
+    if not IS_WIN:
+        return None
+    try:
+        import ctypes
+        import struct
+        P, N, U = ctypes.c_void_p, ctypes.c_int, ctypes.c_uint
+        u, g, n = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32"), 2 * half
+        for f, res, args in ((u.GetDC, P, [P]), (u.ReleaseDC, N, [P, P]), (g.CreateCompatibleDC, P, [P]),
+                             (g.CreateCompatibleBitmap, P, [P, N, N]), (g.SelectObject, P, [P, P]), (g.DeleteObject, N, [P]),
+                             (g.DeleteDC, N, [P]), (g.BitBlt, N, [P, N, N, N, N, P, N, N, U]), (g.GetDIBits, N, [P, P, U, U, P, P, U])):
+            f.restype, f.argtypes = res, args
+        dc = u.GetDC(None)
+        mem, bmp = g.CreateCompatibleDC(dc), g.CreateCompatibleBitmap(dc, n, n)
+        try:
+            old = g.SelectObject(mem, bmp)
+            done = g.BitBlt(mem, 0, 0, n, n, dc, int(x) - half, int(y) - half, 0x00CC0020)
+            g.SelectObject(mem, old)
+            head = ctypes.create_string_buffer(struct.pack("<IiiHHIIiiII", 40, n, -n, 1, 32, 0, 0, 0, 0, 0, 0), 60)
+            data = ctypes.create_string_buffer(n * n * 4)
+            lines = g.GetDIBits(dc, bmp, 0, n, data, head, 0)
+        finally:
+            g.DeleteObject(bmp)
+            g.DeleteDC(mem)
+            u.ReleaseDC(None, dc)
+        return data.raw if done and lines == n else None
+    except Exception:
+        return None
+
+
+def send_copy(hold=COPY_HOLD, plain=False):
     """Press the game's advanced item copy: each key down, a short hold, then each key up, last first. The keys always
-    go up, even after an error. Never in the Safe edition."""
+    go up, even after an error. Never in the Safe edition. plain: Ctrl+C, see App._plain."""
     if SAFE or pyautogui is None:
         raise RuntimeError("The Safe edition never presses keys.")
     down = []
     try:
-        for k in COPY_KEYS:
+        for k in PLAIN_KEYS if plain else COPY_KEYS:
             pyautogui.keyDown(k)
             down.append(k)
-        time.sleep(COPY_HOLD)
+        time.sleep(hold)
     finally:
         for k in reversed(down):
-            pyautogui.keyUp(k)
+            let_go(k)
             time.sleep(0.01)                  # about 0.08 s in all: a stash scan stays quick
 
 
+class NotRead(Exception):
+    """A run has to stop: it can't tell what is on the item. The text is for the player."""
+
+
+def went_wrong(e):
+    """What ended a run, for its status line."""
+    return str(e) if isinstance(e, NotRead) else f"{type(e).__name__}: {e}"
+
+
+def cant_read(language="", what="Could not read the item. Check the Item position and that the game window is in front."):
+    """What to tell the player when his item can't be read: also his own key setting, when it's in the way of copying. language: his game's,
+    when an item was copied but the word lists for that language aren't there. what: how it starts otherwise."""
+    if language:
+        return (f"Your game's language is {language}, and the app's file with its words is missing ({LN.FILE}): download the app again. In "
+                "English it works without: choose it at the top left of the game's login screen. Nothing was used.")
+    busy = KY.in_the_way(False)
+    return what + (
+        f" In the game, {KY.words(busy)}: the app copies items with Ctrl+Alt+C, and that sets it off and closes your stash. Give it "
+        "another key there (Options > Input)." if busy else "")
+
+
+STILL_NOTHING = ("If it still finds nothing: a game that was started as administrator gets no keys from an app that wasn't. Start this app as "
+                 "administrator then, too.")
+
+
+def ctrl_click(hold=COPY_HOLD):
+    """Ctrl + left click where the mouse is."""
+    if SAFE or pyautogui is None:
+        raise RuntimeError("The Safe edition never presses keys.")
+    pyautogui.keyDown("ctrl")
+    try:
+        time.sleep(hold)
+        pyautogui.click(button="left")
+        time.sleep(0.03)
+    finally:
+        let_go("ctrl")
+
+
 PRICE_FIXED = "⚠ The cheapest listings look price-fixed (odd currencies): check the trade site."
+MAX_TARGETS = 10              # stats a player can pick for Chaos spam, Transmute & Augment and the planner
+
+
+def most_at_once(targets, per_side, modpool):
+    """The most of these stats one item can hold at once: at most per_side prefixes and per_side suffixes (1 on a magic
+    item; for a rare a pair, ModPool.slots: usually 3 and 3), and never two from one mod group. All five "+3 to Level of
+    all ... Skills" share a group, so an amulet holds one of them."""
+    items = []
+    for t in targets:
+        fam = t.family if isinstance(t, AX.Target) else t          # Targets or stat families
+        items.append((fam.affix == "Prefix", modpool.family_groups(fam)))
+
+    def best(i, pre, suf, used):
+        if i == len(items) or pre + suf == 0:
+            return 0
+        n = best(i + 1, pre, suf, used)
+        is_pre, groups = items[i]
+        if (pre if is_pre else suf) and not groups & used:
+            n = max(n, 1 + best(i + 1, pre - is_pre, suf - (not is_pre), used | groups))
+        return n
+    pre, suf = per_side if isinstance(per_side, tuple) else (per_side, per_side)
+    return best(0, pre, suf, frozenset())
+
+
+def max_need(targets, per_side, modpool):
+    """The highest "Stop at" for these stats: a run that waits for more of them than one item holds would use orbs
+    forever."""
+    return max(1, most_at_once(targets, per_side, modpool))
 
 
 def orb_stack(text):
@@ -144,6 +335,7 @@ def _data_dir():
         os.makedirs(forced, exist_ok=True)
         return forced
     if getattr(sys, "frozen", False):
+        folder = os.path.join(DK.data_base(), "PoE2Roller")
         if sys.platform == "darwin":
             base = os.path.expanduser("~/Library/Application Support")
         elif sys.platform.startswith("linux"):         # Linux build: ~/.local/share, not a folder in home
@@ -155,7 +347,7 @@ def _data_dir():
             os.makedirs(folder, exist_ok=True)
             return folder
         except Exception:
-            return os.path.dirname(sys.executable)
+            return os.path.dirname(DK.own_file())
     return os.path.dirname(os.path.abspath(__file__))
 
 
@@ -187,6 +379,7 @@ def _thread_error(args):
 
 threading.excepthook = _thread_error
 
+RATES = ("chaos_per_div", "ex_per_chaos")        # settings
 DEFAULTS = {
     "on_top": False,
     # Chaos spam
@@ -194,7 +387,14 @@ DEFAULTS = {
     "item_x": 0, "item_y": 0,        # the item being crafted
     "max_chaos": 100,                # most Chaos Orbs one run may use
     "stall_limit": 3,                # stop after this many uses in a row change nothing
-    "action_ms": 120,                # wait after each click
+    "shift_empty": False,            # the player says that his skill slot on Shift is empty: the game's file only tells the key
+    "fast": False,                   # Chaos spam: the stash search's light says when an orb hit, see poe2_fast
+    "fast_speed": 3,                 # Fast mode: orbs a second at most, 1 to 6; 7 = no limit (poe2_fast.gap)
+    "keep_orb": False,               # Chaos spam: one right-click, then hold Shift so that the orb stays on the cursor
+    "aim_ms": 30,                    # wait before each click: the mouse has to rest on the orb or item
+    "action_ms": 120,                # wait after each click ...
+    "action_max": 360,               # ... and the longest it gets when the game misses clicks
+    "hold_ms": 50,                   # how long the copy keys stay down
     "copy_ms": 150,                  # wait for the game to copy the item text
     "trade_pct": 90,                 # price check: each stat at least this % of the item's roll
     "verify_ms": 1500,               # after an orb, how long to wait for the item to show the new roll
@@ -205,7 +405,19 @@ DEFAULTS = {
     "check_popup": True,             # Item check: popup near the mouse after F6
     "price_open_trade": False,       # F7: also open the trade site (the price shows at the mouse either way)
     "calib_ui": 100,                 # the game's UI scale in %, for auto-calibration
+    "build_skill": "",               # the skill whose damage the Build page compares (its name)
     "build_code": "",                # Path of Building 2 export code (Build page and the planner's My build)
+    "own_split": False,              # the player's own character is a build of its own (Upgrades); else the Build page and My build show the same one
+    "own_code": "",                  # ... its Path of Building 2 code,
+    "own_file": "", "own_seen": "",  # ... the file it is from (read again when it was saved again) and that file's time,
+    "own_got": "[]",                 # ... and what he got since: [[place, the item's text]] (JSON)
+    "up_weight": "both",             # Upgrades: what matters most: damage, both, survivability
+    "up_fight": True,                # calculate the player's build with the guide's settings (boss, charges, flasks)
+    "up_goals": "{}",                # what he wants to have at least: {"Fire": 82, "spare": 20, "Str": 200} (JSON)
+    "up_keep": "{}",                 # lines of his items a new one has to have, too: {"Ring 1": ["+31 to Spirit"]} (JSON)
+    "up_skip": "[]",                 # places he doesn't want to change (JSON)
+    "up_budget": "5",                # the highest price in Divine Orbs
+    "up_log": "[]",                  # his damage and survivability over time (JSON)
     "pb_stage": "",                  # My build: the stage (PoB item set) last shown
     "pb_extra": "[]",                # My build: stages added from more codes, [{"title", "code"}] (JSON)
     "pb_file": "",                   # My build: the build file (Mobalytics .zip / game .build) it came from
@@ -213,7 +425,7 @@ DEFAULTS = {
     "pb_floors": "{}",               # My build: {item key: {"side|family": tier floor}} the player chose
     "pb_prices": "{}",               # My build: {item key: craft and buy estimates, with the time they were made}
     "g_box_view": "low",             # Craft planner stats box: low / best / range / build
-    "game_lang": "English",          # the game client's language: copied items are translated to English
+    "game_lang": "English",          # the game's language, as the last copied item had it
     "lang_learned": "{}",            # item types / bases the user named once (localized -> English, JSON)
     "queue_jobs": "[]",              # Craft queue (removed 2026-12-20): kept so saved settings stay as they are
     "st_from": "stash",              # Stash tools (removed 2026-12-20): kept so saved settings stay as they are
@@ -254,7 +466,7 @@ DEFAULTS = {
     "check_updates": True,           # ask GitHub for a newer release when the program starts
     # roll cost estimate
     "est_ilvl": 82,
-    "est_fractured": "Prefix",
+    "est_fractured": "None",         # None, Prefix, Suffix or "Prefix|stat family" (Fractured in the stats window)
     "est_variant": "",
     "est_chaos_tier": "Orb",         # Chaos Orb, Greater (mods level 35+) or Perfect (50+)
     "chaos_per_div": "11.9",         # poe.ninja, Dec 2026; "Get live prices" updates them
@@ -263,6 +475,11 @@ DEFAULTS = {
     "league_mode": "",               # "Softcore" or "Hardcore": the current league or its HC twin (2026-12-22)
     "league_manual": False,          # older versions' hand-picked league; only read once to set league_mode
     "orb_prices": "{}",              # poe.ninja prices in Divine Orbs, by lowercase currency name (JSON)
+    "prices_when": "",               # when these prices were fetched (time.time())
+    "prices_league": "",             # and for which league
+    "trade_at": "[]",                # when the app asked the trade site lately: it still counts after a restart (JSON)
+    "price_times": "{}",             # prices with a time of their own (JSON): a rate the player typed in, and orbs that the
+                                     # last fetch didn't have
     "prices_league": "",             # league the rates and orb prices above came from ("" = built-in softcore)
     # Transmute & Augment
     "ta_mode": "inventory",          # single, inventory, stash, quad
@@ -298,6 +515,14 @@ DEFAULTS = {
     "wr_use_alch": True, "wr_use_exalt": False,
     "wr_max_chaos": 30, "wr_max_total": 400,
     "wr_on_hit": "Keep going",
+    # My regex: a roller's goal is the player's own search text ("regex") instead of the picked stats ("stats")
+    "chaos_goal": "stats", "chaos_rx": "", "chaos_rx_cls": "", "chaos_rx_base": "",
+    "ta_goal": "stats", "ta_rx": "", "ta_rx_cls": "", "ta_rx_base": "",
+    "wr_goal": "stats", "wr_rx": "",
+    # Forgemaster's Bench: its left and right slot, the Reforge button, the new item's slot; what never goes in; the switch
+    "bn_slot1_x": 0, "bn_slot1_y": 0, "bn_slot3_x": 0, "bn_slot3_y": 0, "bn_btn_x": 0, "bn_btn_y": 0,
+    "bn_out_x": 0, "bn_out_y": 0, "bn_scroll_x": 0, "bn_scroll_y": 0,
+    "bn_rx": "", "bn_again": False,
     # Craft planner
     "pl_steps": "[]",
     "pl_trials": 3000,
@@ -315,11 +540,14 @@ DEFAULTS = {
     "sc_mode": "stash",              # inventory, stash, quad
     "sc_cls": "",                    # only item type to report ("" = every type)
     "sc_min_t1": 1,                  # keeper: at least this many T1 mods
+    "sc_craft": SAFE,                # keeper, too: what is worth crafting on
     # Alerts when a run ends
     "alert_when": "Hits only",       # or "Hits and stops"
     "alert_sound": True,
     "alert_toast": True,
     "alert_discord": "",             # Discord webhook URL (never put into problem reports)
+    "voice_on": True,                # Safe: the live helper says the result of a copy out loud
+    "voice_volume": 80,
     "craft_log": True,               # write every orb used to craft_rolls.csv / craft_runs.csv
 }
 
@@ -355,6 +583,10 @@ RUNE_TIP = ("A socket-bound rune (Runes of Aldur) in one of the item's Augment s
 # PoE2's game files don't hold real roll weights, so every estimate treats every allowed tier as equally likely.
 # Top tiers are much rarer in the game, so the real cost is often far higher. Shown wherever odds or costs are.
 WEIGHT_WARN_SHORT = "Best case only: real costs are often 10 to 50 times higher. Use Craft of Exile for weighted odds."
+COST_ORBS = 3_000_000         # simulated Chaos Orbs behind one cost estimate, over all its tries (about 8 seconds)
+TA_TIP = ("Chance per base with one Transmute and, when it can still help, one Augment. Bases don't include the base's own "
+          "price. ")
+RARE_GOAL = "Fewer than 10 hits in 3 million simulated orbs: too rare for a reliable average."
 WEIGHTED_NOTE = ("Odds use Craft of Exile's community estimates of the roll weights (craftofexile.com): much closer "
                  "than counting every tier as equally likely, but still estimates, not GGG's own numbers.")
 WEIGHTED_SHORT = "Odds: Craft of Exile's community weight estimates (craftofexile.com)."
@@ -370,6 +602,7 @@ def stack_keys(kind, i):
     return f"ta_{kind}{n}_x", f"ta_{kind}{n}_y"
 TA_MODES = (("single", "One item"), ("inventory", "Inventory"), ("stash", "Stash tab"), ("quad", "Quad stash tab"))
 HOTKEYS = {"start": "f9", "pause": "f10", "stop": "f8", "check": "f6", "price": "f7"}
+STOP_VK = 0x6F + int(HOTKEYS["stop"][1:])                     # Windows' number for that key
 
 # ---- colors (see claude/ui-style.md) ----
 BG = "#14161a"
@@ -418,8 +651,37 @@ SAFE_NOTE = ("Safe edition: this program never clicks, presses keys or moves you
 GGG_NOTICE = "This product isn't affiliated with or endorsed by Grinding Gear Games in any way."
 
 
+def ui_scale(win):
+    """How much larger Windows shows text (Settings > Display > Scale): 1.0 at 100%, 1.5 at 150%. Letters grow by
+    themselves; sizes in pixels have to be multiplied by this."""
+    try:
+        return min(max(float(win.tk.call("tk", "scaling")) / (96 / 72), 1.0), 3.0)
+    except Exception:
+        return 1.0
+
+
+_grow = [1.0]                                    # see grow_with
+
+
+def grow_with(win, width=1300):
+    """How much wider the texts on the pages may get: as much as the letters grew, but no more than the window did. On a small screen it
+    stays the size it was, and wider texts would push what stands beside them out of sight. width: the window's at 100%."""
+    try:
+        _grow[0] = max(1.0, min(ui_scale(win), (win.winfo_screenwidth() - 40) / width))
+    except Exception:
+        _grow[0] = 1.0
+
+
+def grown(n):
+    """A width in pixels at 100%, as wide as it may be now."""
+    return round(n * _grow[0])
+
+
 def fit_window(win, width, height, min_w=720, min_h=520):
-    """Size a window to the wanted size, but never larger than the screen, and centre it."""
+    """Size a window to the wanted size (more where Windows shows text larger), but never larger than the screen, and
+    centre it."""
+    s = ui_scale(win)
+    width, height = round(width * s), round(height * s)
     try:
         sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
     except Exception:
@@ -430,6 +692,36 @@ def fit_window(win, width, height, min_w=720, min_h=520):
     x, y = max((sw - w) // 2, 0), max((sh - h) // 3, 0)
     win.geometry(f"{w}x{h}+{x}+{y}")
     win.minsize(min(min_w, w), min(min_h, h))
+
+
+def one_in(p):
+    """The number in "1 in 3,580". Frequent things get a decimal: "1 in 1" would mean every time."""
+    return f"{1 / p:,.0f}" if p < 0.2 else f"{1 / p:.1f}".replace(".0", "")
+
+
+def fit_columns(tv, widths, give, less=(), least=150):
+    """Keep the columns of a list inside it. Tk widens a column by itself but never narrows one, so in a small window
+    the last columns and the scroll bar were cut off. The column `give` takes the room that is left; below `least` the
+    columns in `less` get narrower too."""
+    s = ui_scale(tv)
+    full = {c: round(w * s) for c, w in widths.items()}
+
+    def fit(room):
+        now = dict(full)
+        now[give] = room - sum(w for c, w in full.items() if c != give)
+        short = round(least * s) - now[give]
+        if short > 0 and less:
+            cut = min(-(-short // len(less)), round(min(widths[c] for c in less) * s * 0.4))
+            for c in less:
+                now[c] -= cut
+            now[give] += cut * len(less)
+        now[give] = max(now[give], 40)
+        for c, w in now.items():
+            tv.column(c, width=w)
+
+    for c, w in full.items():
+        tv.column(c, width=w, stretch=False)
+    tv.bind("<Configure>", lambda e: fit(e.width - 4), add="+")
 
 
 def low_priority_thread():
@@ -471,7 +763,8 @@ class Tooltip:
 
     def show(self, event=None):
         self._cancel()
-        if self.tip is not None:
+        text = self.text() if callable(self.text) else self.text
+        if self.tip is not None or not text:
             return
         try:
             # only while the mouse is really on the widget (a menu or dialog opened over it hides it)
@@ -488,18 +781,12 @@ class Tooltip:
                 pass
             outer = tk.Frame(tw, bg=ACCENT)
             outer.pack()
-            text = self.text() if callable(self.text) else self.text
-            tk.Label(outer, text=text, justify="left", wraplength=330, bg=FIELD, fg=TEXT,
+            tk.Label(outer, text=text, justify="left", wraplength=grown(330), bg=FIELD, fg=TEXT,
                      font=("Segoe UI", 9), padx=10, pady=7).pack(padx=1, pady=1)
             tw.update_idletasks()
             w, h = tw.winfo_reqwidth(), tw.winfo_reqheight()
-            sw, sh = tw.winfo_screenwidth(), tw.winfo_screenheight()
-            x = self.w.winfo_rootx() + 12
-            y = self.w.winfo_rooty() + self.w.winfo_height() + 6
-            if x + w > sw - 8:
-                x = max(8, sw - w - 8)
-            if y + h > sh - 8:
-                y = max(8, self.w.winfo_rooty() - h - 6)
+            left, top = self.w.winfo_rootx(), self.w.winfo_rooty()
+            x, y = DK.popup_at(left, top, self.w.winfo_height(), w, h, DK.monitor_at(left, top, (0, 0, tw.winfo_screenwidth(), tw.winfo_screenheight())))
             tw.wm_geometry(f"+{x}+{y}")
             self.tip = tw
         except Exception:
@@ -513,6 +800,30 @@ class Tooltip:
             except Exception:
                 pass
             self.tip = None
+
+
+class RowTip(Tooltip):
+    """A list in a small window cuts long texts off: resting on such a row shows all of it. first: the column to start at."""
+
+    def __init__(self, tree, first=0):
+        super().__init__(tree, self._whole)
+        self.row, self.first = "", first
+        tree.bind("<Motion>", self._moved, add="+")
+
+    def _moved(self, event):
+        row = self.w.identify_row(event.y)
+        if row != self.row:
+            self.row = row
+            self._leave()
+            self._enter()
+
+    def _whole(self):
+        if not self.row or not self.w.exists(self.row):
+            return ""
+        texts = [str(x) for x in self.w.item(self.row, "values")]
+        cut = any(int(self.w.tk.call("font", "measure", ("Segoe UI", 10), text)) + 8 > self.w.column(c, "width")
+                  for c, text in zip(self.w["columns"], texts))
+        return "  →  ".join(texts[self.first:]) if cut else ""
 
 
 class InfoIcon(tk.Canvas):
@@ -532,6 +843,55 @@ class InfoIcon(tk.Canvas):
             self.itemconfigure(self._oval, outline=color)
             self.itemconfigure(self._txt, fill=color)
         except Exception:
+            pass
+
+
+class Slider(tk.Canvas):
+    """A slider with a dot for each place, for a tk.IntVar: click, drag, or the arrow keys. The mouse wheel scrolls the page, as over every field."""
+
+    def __init__(self, parent, var, lo, hi, bg=CARD, width=280):
+        s = ui_scale(parent)
+        super().__init__(parent, width=round(width * s), height=round(24 * s), bg=bg, highlightthickness=1, highlightbackground=bg,
+                         highlightcolor=ACCENT, cursor="hand2", takefocus=1)
+        self.s, self.var, self.lo, self.hi = s, var, lo, hi
+        for ev in ("<Button-1>", "<B1-Motion>"):
+            self.bind(ev, lambda e: (self.focus_set(), self.pick(self.at(e.x))))
+        for key, step in (("<Left>", -1), ("<Down>", -1), ("<Right>", 1), ("<Up>", 1), ("<Home>", lo - hi), ("<End>", hi - lo)):
+            self.bind(key, lambda e, d=step: self.pick(self.value() + d))
+        self.bind("<Configure>", lambda e: self.draw())
+        var.trace_add("write", lambda *a: self.draw())
+        self.draw()
+
+    def value(self):
+        try:
+            return max(self.lo, min(self.hi, int(self.var.get())))
+        except Exception:
+            return self.lo
+
+    def pick(self, v):
+        v = max(self.lo, min(self.hi, v))
+        if v != self.value():
+            self.var.set(v)
+
+    def _x(self, v):
+        edge, w = 11 * self.s, max(self.winfo_width(), 40)
+        return edge + (v - self.lo) * (w - 2 * edge) / (self.hi - self.lo)
+
+    def at(self, x):
+        """The place next to this point."""
+        return min(range(self.lo, self.hi + 1), key=lambda v: abs(self._x(v) - x))
+
+    def draw(self):
+        try:
+            now, s = self.value(), self.s
+            y = max(self.winfo_height(), 10) / 2
+            self.delete("all")
+            for end, color in ((self.hi, BORDER), (now, ACCENT)):
+                self.create_line(self._x(self.lo), y, self._x(end), y, fill=color, width=round(5 * s), capstyle="round")
+            for v in range(self.lo, self.hi + 1):
+                self.create_oval(self._x(v) - 2 * s, y - 2 * s, self._x(v) + 2 * s, y + 2 * s, fill=BG if v < now else MUTED, width=0)
+            self.create_oval(self._x(now) - 8 * s, y - 8 * s, self._x(now) + 8 * s, y + 8 * s, fill=ACCENT, outline=BG, width=round(2 * s))
+        except Exception:                            # the window is closing
             pass
 
 
@@ -561,16 +921,16 @@ def tipped(parent, cls, tip, **kw):
 # The sidebar: sections in their colour, and which section each page sits in.
 NAV_SECTIONS = (("craft", "CRAFT", ACCENT), ("items", "ITEMS", BLUE), ("market", "MARKET", GREEN),
                 ("trade", "TRADE & MAPS", SUFFIX_C))
-NAV_ICONS = {"Home": "⌂", "Chaos spam": "◈", "Transmute & Augment": "✧", "Waystone roller": "⬢",
-             "Craft planner": "⎔", "Custom route": "✎", "Item check": "◎", "Appraise": "⚖", "Vaal": "Ψ", "Stash scanner": "▦", "Search regex": "⌕",
-             "Build": "⚔", "Prices": "◆", "Net worth": "◔", "Sales": "✉", "My shop": "¤",
-             "Map tracker": "⌖", "Hotkeys": "⌨", "Settings": "⚙"}
+NAV_ICONS = {"Home": "⌂", "Chaos spam": "◈", "Transmute & Augment": "✧", "Waystone roller": "⬢", "Forgemaster's Bench": "⚒",
+             "Craft planner": "⎔", "Custom route": "✎", "Item check": "◎", "Appraise": "⚖", "Vaal": "Ψ", "Stash scanner": "▦", "Stash sweep": "▦", "Search regex": DK.sign("⌕"),
+             "Build": "⚔", "Upgrades": "▲", "Prices": "◆", "Net worth": "◔", "Sales": "✉", "My shop": "¤",
+             "Map tracker": DK.sign("⌖"), "Hotkeys": "⌨", "Is it safe?": "✓", "Settings": "⚙"}
 NAV_PAGES = {"Home": "top", "Chaos spam": "craft", "Transmute & Augment": "craft", "Waystone roller": "craft",
-             "Craft planner": "craft", "Custom route": "craft",
-             "Item check": "items", "Appraise": "items", "Vaal": "items", "Stash scanner": "items", "Search regex": "items", "Build": "items",
+             "Forgemaster's Bench": "craft", "Craft planner": "craft", "Custom route": "craft",
+             "Item check": "items", "Appraise": "items", "Vaal": "items", "Stash scanner": "items", "Stash sweep": "items", "Search regex": "items", "Build": "items", "Upgrades": "items",
              "Prices": "market", "Net worth": "market",
              "Sales": "trade", "My shop": "trade", "Map tracker": "trade", "Hotkeys": "trade",
-             "Settings": "bottom"}
+             "Is it safe?": "bottom", "Settings": "bottom"}
 
 
 def round_rect(x1, y1, x2, y2, r):
@@ -640,25 +1000,53 @@ class SideNav(tk.Frame):
         bottom.pack(side="bottom", fill="x", pady=(0, 14))
         tk.Frame(bottom, bg=BORDER, height=1).pack(fill="x", padx=16, pady=(0, 8))
         self.groups["bottom"] = {"frame": bottom, "color": MUTED, "n": 0}
+        self.note = tk.Label(self.side, bg=NAV_BG, fg=MUTED, font=("Segoe UI", 9), anchor="w")
+        Tooltip(self.note, "The trade site allows only so many questions in ten minutes. The app waits and goes on by itself. Without that the site would lock you out for ten minutes, in your browser, too.")
         self._pages = []
         self._cur = None
-        self._tight = None
+        self._tight, self._needs = None, {}
         self.bind("<Configure>", self._fit_height, add="+")
 
+    def say(self, text):
+        """A line above the bottom pages while the app waits for something, "" takes it away. A short window leaves no room for it."""
+        if text != self.note.cget("text"):
+            self.note.config(text=text)
+            self.note.pack(side="bottom", fill="x", padx=20, pady=(0, 8)) if text else self.note.pack_forget()
+
+    # how much air there is above and under a page's name, a section's title and a row: from a tall window to a low one
+    AIR = ((4, (10, 2), 1), (2, (6, 1), 1), (0, (2, 0), 1), (0, (0, 0), 0))
+
     def _fit_height(self, e=None):
-        """Tighter rows on short windows so every page stays in view."""
-        tight = self.winfo_height() < 900
+        """As much air between the rows as the window has room for, so every page stays in view, and the line that say() shows now and then."""
+        for tight in range(len(self.AIR)):
+            if tight not in self._needs:
+                self._set_air(tight)
+                self.update_idletasks()
+                self._needs[tight] = self.note.winfo_reqheight() + 8 + sum(w.winfo_reqheight() + self._pady(w) for w in self.side.pack_slaves() if w is not self.note)
+            if self._needs[tight] <= self.winfo_height():
+                break
+        self._set_air(tight)
+
+    @staticmethod
+    def _pady(w):
+        a = [int(x) for x in re.findall(r"\d+", str(w.pack_info()["pady"]))]          # 8, or 16 above and 4 under it
+        return sum(a) * (3 - len(a))
+
+    def _set_air(self, tight):
         if tight == self._tight:
             return
-        self._tight = tight
+        self._tight, (name, head, row) = tight, self.AIR[tight]
         for p in self._pages:
-            p["label"].configure(pady=2 if tight else 4)
+            p["label"].configure(pady=name)
+            if not p["hidden"]:
+                p["row"].pack_configure(pady=row)
         for g in self.groups.values():
             if "head" in g:
-                g["head"].pack_configure(pady=(6, 1) if tight else (10, 2))
+                g["head"].pack_configure(pady=head)
 
     def finish(self):
         """Show the sections that have pages, in their order (call once all pages are added)."""
+        self._tight, self._needs = None, {}
         for key, _t, _c in NAV_SECTIONS:
             g = self.groups[key]
             if g["n"]:
@@ -1451,9 +1839,6 @@ class App(tk.Tk):
         self._load_config()
         self.clog = CL.CraftLog(DATA_DIR, enabled=bool(self.vars["craft_log"].get()))
         self.book = PR.PriceBook(os.path.join(DATA_DIR, "prices_cache.json"))
-        if self.book.league and self.book.league != self._league_guess():
-            self.book.clear()             # cached for the other league (Softcore / Hardcore): not today's prices
-        self.league_offer, self._league_no = None, set()      # a whisper from the other league offers a switch
         self.translator = None            # set when the game runs in another language (poe2_lang)
         self.trade_client, self._trade_index = None, None
         self.shop_state = SH.ShopState(DATA_DIR)
@@ -1620,12 +2005,6 @@ class App(tk.Tk):
                 pass
         self.targets = self.targets[:3]
         self.ta_targets = self._load_targets(saved_ta)
-        if self.vars["league_mode"].get() not in AX.LEAGUE_MODES:       # older versions: map the saved league
-            self.vars["league_mode"].set(AX.league_mode_of(self.vars["league"].get()))
-        if not self.vars["prices_league"].get():          # older versions fetched rates with the league name
-            self.vars["prices_league"].set(self.vars["league"].get())
-        if not self._prices_ok():
-            self.vars["orb_prices"].set("{}")             # the other league's orb prices: unknown until fetched
 
     def _load_targets(self, saved):
         out = []
@@ -2234,7 +2613,7 @@ class App(tk.Tk):
         pb.pack(side="right", padx=(0, 8))
         Tooltip(pb, "Opens a search for items like this one on the official trade site in your browser: same base, "
                     "each stat at least the % below of this item's roll, cheapest first. Nothing is bought or "
-                    "listed. Uses the league picked in Settings (Softcore or Hardcore).")
+                    "listed. Uses the league from the Craft planner prices (poe.ninja's current league).")
         sp = ttk.Spinbox(bar, textvariable=self.vars["trade_pct"], from_=50, to=100, increment=5, width=4)
         sp.pack(side="right", padx=(0, 4))
         ttk.Label(bar, text="Stats at least %", style="Muted.TLabel").pack(side="right", padx=(14, 6))
@@ -2479,6 +2858,7 @@ class App(tk.Tk):
         texts = [t for t in texts if "Rarity:" in (t or "")]
         if not texts:
             return
+        league = (self.vars["league"].get() or "").strip()
         pct = self._num("trade_pct", 50, 100)
         cache = os.path.join(DATA_DIR, "trade_stats.json")
         self._trade_note("Preparing the trade search...", MUTED)
@@ -2486,7 +2866,12 @@ class App(tk.Tk):
         def work():
             try:
                 index = TR.StatIndex(TR.load_stats(cache))
-                lg = self._league_now()
+                lg = league
+                if not self.vars["league_manual"].get():
+                    try:
+                        lg = AX.pick_league(league, AX.fetch_leagues())
+                    except Exception:
+                        pass
                 for i, text in enumerate(texts):
                     if i:
                         time.sleep(self.PRICE_GAP_S)
@@ -2601,15 +2986,14 @@ class App(tk.Tk):
                       font=("Segoe UI", 9))
         # right: price chips
         cpd, epc = self._rates()
-        chips = [("1 Divine", f"{cpd * epc:,.0f} Ex" if (cpd and epc) else f"{cpd:,.0f} Chaos" if cpd else "unknown")]
-        name = (self.vars["league"].get() or "").strip()
-        if self._book_ok() and self.book.league:
-            name = self.book.league
-        if name and AX.is_hc(name) == self._hc():        # the league being priced in, never the other one
-            chips.append(("League", name))
+        chips = []
+        if cpd:
+            chips.append(("1 Divine", f"{cpd * epc:,.0f} Ex" if epc else f"{cpd:,.0f} Chaos"))
+        if self.book.league:
+            chips.append(("League", self.book.league))
         x = w - 24
         for title, val in reversed(chips):
-            tw = max(len(val), len(title)) * 9 + 34
+            tw = max(len(val), len(title)) * 8 + 34
             c.create_rectangle(x - tw, cy - 30, x, cy + 30, fill="#1d1b17", outline="#4a3d22")
             c.create_text(x - tw + 16, cy - 10, text=title, anchor="w", fill=MUTED, font=("Segoe UI", 9))
             c.create_text(x - tw + 16, cy + 10, text=val, anchor="w", fill=ACCENT, font=("Segoe UI Semibold", 13))
@@ -2791,141 +3175,14 @@ class App(tk.Tk):
             self._trade_index = TR.StatIndex(TR.load_stats(os.path.join(DATA_DIR, "trade_stats.json")))
         return self._trade_index, self.trade_client
 
-    def _hc(self):
-        return self.vars["league_mode"].get() == "Hardcore"
-
-    def _prices_ok(self):
-        """The rates and orb prices in the settings are for this kind of league (Softcore / Hardcore)."""
-        return AX.is_hc(self.vars["prices_league"].get()) == self._hc()
-
-    def _take_prices(self, lg, prices, cpd=None, epc=None):
-        """Store a poe.ninja answer for league lg, unless the player switched league while it was on the way
-        (then it is dropped: another league's prices never land here). True when stored."""
-        if AX.is_hc(lg) != self._hc():
-            return False
-        self.vars["league"].set(lg)
-        if cpd and epc:
-            self.vars["chaos_per_div"].set(f"{cpd:.2f}")
-            self.vars["ex_per_chaos"].set(f"{epc:.2f}")
-            self.vars["prices_league"].set(lg)
-        if prices:
-            self.vars["orb_prices"].set(json.dumps(prices))
-        self._league_show()
-        return True
-
-    def _league_guess(self):
-        """The league to price in without asking poe.ninja (the saved name, "HC " added or taken off)."""
-        return AX.pick_league(self.vars["league"].get(), [], self._hc())
-
     def _league_now(self):
-        """The current league (or its HC twin) from poe.ninja's list; offline, the guess. Background threads."""
-        try:
-            return AX.pick_league(self.vars["league"].get(), AX.fetch_leagues(), self._hc())
-        except Exception:
-            return self._league_guess()
-
-    def _league_changed(self, *_):
-        """Softcore / Hardcore picked: forget the other league's prices and fetch this one's."""
-        if self.vars["league_mode"].get() not in AX.LEAGUE_MODES:
-            self.vars["league_mode"].set("Softcore")
-        guess = self._league_guess()
-        if guess != self.book.league:
-            self.book.clear()
-        if not self._prices_ok():
-            self.vars["orb_prices"].set("{}")       # the other league's orb prices: unknown until fetched
-        if getattr(self, "nw_uniques", None):
-            self.nw_uniques.clear()                 # unique prices from the other league
-        self.vars["league"].set(guess)
-        self.league_offer = None
-        self._save_config(quiet=True)
-        self._league_show("Fetching prices from poe.ninja...", MUTED)
-
-        def work():
+        league = (self.vars["league"].get() or "").strip()
+        if not self.vars["league_manual"].get():
             try:
-                leagues = AX.fetch_leagues()
-                lg = AX.pick_league(guess, leagues, self._hc())
-                self.book.refresh(lg, force=True)
-                prices = AX.fetch_prices(lg)
-                c, d, e = prices.get("chaos orb"), prices.get("divine orb"), prices.get("exalted orb")
-
-                def done():
-                    if not self._take_prices(lg, prices, d / c if (c and d) else None, c / e if (c and e) else None):
-                        return                               # switched again meanwhile
-                    self._save_config(quiet=True)
-                    if self._prices_ok():
-                        self._league_show(f"Prices from poe.ninja, {time.strftime('%H:%M')}.", GREEN)
-                    else:
-                        self._league_show("poe.ninja gave no Chaos, Divine or Exalted price: rates unknown.", ORANGE)
-                    self._mk_fill()
-                self.after(0, done)
-            except Exception as err:
-                self.after(0, lambda err=err: self._league_show(
-                    f"Couldn't reach poe.ninja ({err}). Prices stay unknown until Get live prices works.", RED))
-        threading.Thread(target=work, daemon=True).start()
-
-    def _league_show(self, note=None, color=MUTED):
-        """The resolved league name (and a status note) beside every league box and on the Home banner."""
-        if getattr(self, "home_hero", None) is not None:
-            try:
-                self._home_hero()
+                league = AX.pick_league(league, AX.fetch_leagues())
             except Exception:
                 pass
-        for w in getattr(self, "_league_names", []):
-            try:
-                name = (self.vars["league"].get() or "").strip()
-                if not name or AX.is_hc(name) != self._hc():            # not fetched yet: no made-up name
-                    name = "the current HC league" if self._hc() else "the current league"
-                w.config(text="→ " + name)
-            except Exception:
-                pass
-        if note is None and not self._prices_ok():
-            note, color = ("Divine / Exalted rates are from the other league until prices are fetched "
-                           "(Get live prices)."), ORANGE
-        if note is not None and getattr(self, "league_note", None) is not None:
-            try:
-                self.league_note.config(text=note, foreground=color)
-            except Exception:
-                pass
-
-    def _league_box(self, parent):
-        """A Softcore / Hardcore box: every copy shares the one setting."""
-        box = ttk.Combobox(parent, textvariable=self.vars["league_mode"], values=list(AX.LEAGUE_MODES),
-                           state="readonly", width=10)
-        box.bind("<<ComboboxSelected>>", self._league_changed)
-        return box
-
-    def _league_hint(self, whisper_league):
-        """A buyer's whisper names the other kind of league: offer a one-click switch (never switch alone)."""
-        want = AX.league_offer(whisper_league, self.vars["league_mode"].get())
-        if not want or want in self._league_no:
-            return
-        self.league_offer = want
-        self._log(f"A buyer whispered from {whisper_league}, but prices use {self.vars['league_mode'].get()}. "
-                  f"Switch to {want} on the Sales page or in Settings.", ACCENT)
-        bar = getattr(self, "league_bar", None)
-        if bar is not None:
-            self.league_bar_lbl.config(text=f"This buyer is in {whisper_league}. Prices use "
-                                            f"{self.vars['league_mode'].get()}. Switch to {want}?")
-            self.league_bar_yes.config(text=f"Switch to {want}")
-            bar.grid()
-
-    def _league_take_offer(self):
-        want, self.league_offer = self.league_offer, None
-        self._league_bar_hide()
-        if want:
-            self.vars["league_mode"].set(want)
-            self._league_changed()
-
-    def _league_skip_offer(self):
-        if self.league_offer:
-            self._league_no.add(self.league_offer)
-        self.league_offer = None
-        self._league_bar_hide()
-
-    def _league_bar_hide(self):
-        bar = getattr(self, "league_bar", None)
-        if bar is not None:
-            bar.grid_remove()
+        return league or "Standard"
 
     def _rates(self):
         """(Chaos per Divine, Exalted per Chaos): the price book's, else the typed ones."""
@@ -2934,23 +3191,15 @@ class App(tk.Tk):
                 return float(self.vars[k].get())
             except Exception:
                 return None
-        bk = self.book if self._book_ok() else None
-        ok = self._prices_ok()                      # typed rates from the other league: unknown, not wrong
-        return ((bk and bk.cpd) or (num("chaos_per_div") if ok else None)), \
-               ((bk and bk.epc) or (num("ex_per_chaos") if ok else None))
-
-    def _book_ok(self):
-        """The price book is for the league being priced in (not left over from Softcore / Hardcore)."""
-        return AX.is_hc(self.book.league) == self._hc() if self.book.league else True
+        return (self.book.cpd or num("chaos_per_div")), (self.book.epc or num("ex_per_chaos"))
 
     def _conv(self):
         cpd, epc = self._rates()
         try:
-            orbs = dict(json.loads(self.vars["orb_prices"].get() or "{}")) if self._prices_ok() else {}
+            orbs = dict(json.loads(self.vars["orb_prices"].get() or "{}"))
         except Exception:
             orbs = {}
-        if self._book_ok():
-            orbs.update(self.book.prices or {})
+        orbs.update(self.book.prices or {})
         return lambda p: TR.to_chaos(p, cpd, epc, orbs)
 
     def _fmt_chaos(self, chaos):
@@ -3200,14 +3449,10 @@ class App(tk.Tk):
         cpd, epc = self._rates()
         self.mk_rates.config(text=(f"1 Divine = {cpd:,.1f} Chaos  ·  1 Chaos = {epc:,.1f} Exalted"
                                    if cpd and epc else "No rates yet"))
-        if self._book_ok() and self.book.league:
-            self.mk_age.config(text=f"poe.ninja, {self.book.league}, updated {self.book.age_text()}")
-        else:
-            self.mk_age.config(text="No prices for this league yet: press Refresh prices.")
+        self.mk_age.config(text=f"poe.ninja, {self.book.league or 'no league'}, updated {self.book.age_text()}")
         tv.delete(*tv.get_children())
         find = (self.mk_find.get() or "").strip().lower()
-        book_prices = (self.book.prices or {}) if self._book_ok() else {}
-        for name, div in sorted(book_prices.items(), key=lambda kv: -float(kv[1] or 0)):
+        for name, div in sorted((self.book.prices or {}).items(), key=lambda kv: -float(kv[1] or 0)):
             if find and find not in name:
                 continue
             ex = div * cpd * epc if (cpd and epc) else None
@@ -3299,17 +3544,17 @@ class App(tk.Tk):
         self._nw_refresh()
 
     def _nw_refresh(self):
-        snap = PR.nw_total(self.nw_items, self.book if self._book_ok() else PR.PriceBook(None), self.nw_uniques)
+        snap = PR.nw_total(self.nw_items, self.book, self.nw_uniques)
         self.nw_snap = snap
         cpd, epc = self._rates()
         f = lambda d: PR.fmt_div(d, cpd, epc)
         self.nw_total.config(text=f(snap["divine"]) if snap["items"] else "—")
         if snap["items"]:
             uniq = sum(1 for it in self.nw_items if "Rarity: Unique" in (it.get("text") or ""))
-            known = sum(1 for v in self.nw_uniques.values() if v is not None)
             self.nw_parts.config(text=f"Exchange items {f(snap['currency_div'])}  ·  uniques "
                                       f"{f(snap['unique_div'])}\n{snap['items']} items, {snap['priced']} priced"
-                                      + (f"  ·  {uniq - known} uniques not priced yet" if uniq > known else ""))
+                                      + (f"  ·  {uniq - len(self.nw_uniques)} uniques not priced yet"
+                                         if uniq > len(self.nw_uniques) else ""))
         else:
             self.nw_parts.config(text="No items added yet.")
         self.nw_tree.delete(*self.nw_tree.get_children())
@@ -3341,7 +3586,7 @@ class App(tk.Tk):
                 for nm, text in names.items():
                     u = MK.unique_value(text, index, client, lg, conv)
                     fl = u.get("floor")
-                    self.nw_uniques[nm] = PR.chaos_to_div(fl["low"], cpd) if (fl and cpd) else None   # unknown, not 0
+                    self.nw_uniques[nm] = PR.chaos_to_div(fl["low"], cpd) if (fl and cpd) else 0.0
                     done += 1
                     self.after(0, lambda d=done: self.nw_note.config(text=f"Priced {d} of {len(names)}..."))
                 msg, col = f"Priced {done} unique(s) (average of the 5 cheapest copies).", GREEN
@@ -3356,7 +3601,7 @@ class App(tk.Tk):
         if not self.nw_snap or not self.nw_snap["items"]:
             self.nw_note.config(text="Add a scan first.", foreground="#e0a050")
             return
-        snap = dict(self.nw_snap, time=time.strftime("%Y-%m-%d %H:%M"), league=(self.book.league if self._book_ok() else "") or self._league_guess())
+        snap = dict(self.nw_snap, time=time.strftime("%Y-%m-%d %H:%M"), league=self.book.league or self._league_now())
         PR.nw_save(DATA_DIR, snap)
         self.nw_note.config(text="Snapshot saved.", foreground=GREEN)
         self._nw_chart()
@@ -3591,7 +3836,6 @@ class App(tk.Tk):
             self.my_char = ev["who"]
         if t == "whisper_in" and ev.get("buy"):
             self._sale_add(ev)
-            self._league_hint(ev["buy"].get("league"))
         elif t == "trade_accepted" and getattr(self, "sales", None):
             self.sl_note.config(text="Trade accepted.", foreground=GREEN)
 
@@ -3635,16 +3879,6 @@ class App(tk.Tk):
                               " One chat command per click; the game window comes to the front."))
         self.sl_note = ttk.Label(f1, text="Waiting for whispers...", style="Muted.TLabel")
         self.sl_note.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        bar = ttk.Frame(f1, style="Card.TFrame")         # a buyer from the other league: offer to switch
-        bar.grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        self.league_bar_lbl = ttk.Label(bar, text="", style="TLabel", foreground=ACCENT)
-        self.league_bar_lbl.pack(side="left", padx=(0, 10))
-        self.league_bar_yes = ttk.Button(bar, text="Switch", style="Accent.TButton", command=self._league_take_offer)
-        self.league_bar_yes.pack(side="left", padx=(0, 8))
-        Tooltip(self.league_bar_yes, "Changes the league in Settings. Every price and trade search then uses it.")
-        ttk.Button(bar, text="No", command=self._league_skip_offer).pack(side="left")
-        self.league_bar = bar
-        bar.grid_remove()
 
         c2, f2 = self._card(root, "SETTINGS")
         c2.grid(row=2, column=0, sticky="ew")
@@ -3990,7 +4224,7 @@ class App(tk.Tk):
         self._shop_busy = True
         every = max(10, int(self._num("shop_every") or 30)) * 60
         self._shop_next_ts = time.time() + every
-        conv, league0, state = self._conv(), (self.book.league if self._book_ok() else ""), self.shop_state
+        conv, league0, state = self._conv(), self.book.league, self.shop_state
         self.sh_note.config(text="Checking your shop...", foreground=MUTED)
 
         def work():
@@ -5097,6 +5331,7 @@ class App(tk.Tk):
                 "room": room, "pool": pool, "local": local, "cpd": cpd, "epc": epc, "fam_of": fam_of,
                 "rarity": (info.get("rarity") or "").lower(), "start": GD.item_from_analysis(info, pool),
                 "ess": self.__dict__.get("_g_ess") or self._g_essences(),
+                "league": (self.vars["league"].get() or "").strip(), "manual": bool(self.vars["league_manual"].get()),
                 "all_omens": bool(self.vars["g_all_omens"].get())}
 
     def _ap_query(self, job, lines, rarity=None, sort="asc"):
@@ -5129,7 +5364,13 @@ class App(tk.Tk):
             low_priority_thread()
             client = self.__dict__.get("_g_trade") or TR.TradeClient(APP_VERSION)
             self._g_trade = client
-            lg = self._league_now()
+            lg = job["league"]
+            if not job["manual"]:
+                try:
+                    lg = AX.pick_league(lg, AX.fetch_leagues())
+                except Exception:
+                    pass
+            lg = lg or "Standard"
             out["league"] = lg
             job["index"] = TR.StatIndex(TR.load_stats(os.path.join(DATA_DIR, "trade_stats.json")))
             keep_lines = [PC.tier_lines(f, t, job["ilvl"], names, "low")[0] for f, t in job["keep"]]
@@ -6670,6 +6911,8 @@ class App(tk.Tk):
             return med_omen if v is None and all_omens and name.startswith("Omen") else v
 
         ess = self.__dict__.get("_g_ess") or self._g_essences()
+        league = (self.vars["league"].get() or "").strip()
+        manual = bool(self.vars["league_manual"].get())
         cache = os.path.join(DATA_DIR, "trade_stats.json")
         self._pb_pricing, self._pb_stop = True, False
         self.pb_price_btn.state(["disabled"])
@@ -6684,7 +6927,13 @@ class App(tk.Tk):
             low_priority_thread()          # the route search uses a whole CPU core: the game goes first
             client = self.__dict__.get("_g_trade") or TR.TradeClient(APP_VERSION)
             self._g_trade = client
-            lg = self._league_now()
+            lg = league
+            if not manual:
+                try:
+                    lg = AX.pick_league(league, AX.fetch_leagues())
+                except Exception:
+                    pass
+            lg = lg or "Standard"
             try:
                 index = TR.StatIndex(TR.load_stats(cache))
             except Exception:
@@ -7875,15 +8124,17 @@ class App(tk.Tk):
         def work():
             try:
                 leagues = AX.fetch_leagues()
-                lg = AX.pick_league(league, leagues, self._hc())
+                lg = AX.pick_league(league, leagues, self.vars["league_manual"].get())
                 prices = AX.fetch_prices(lg)
                 c, d, e = prices.get("chaos orb"), prices.get("divine orb"), prices.get("exalted orb")
                 if not (c and d and e):
                     raise ValueError("Chaos, Divine or Exalted price missing.")
 
                 def done():
-                    if not self._take_prices(lg, prices, d / c, c / e):
-                        return                       # league switched while this was on the way
+                    self.vars["league"].set(lg)
+                    self.vars["chaos_per_div"].set(f"{d / c:.2f}")
+                    self.vars["ex_per_chaos"].set(f"{c / e:.2f}")
+                    self.vars["orb_prices"].set(json.dumps(prices))
                     self.g_status.config(text=f"Prices from poe.ninja ({lg}), {time.strftime('%H:%M')}.", fg=GREEN)
                     self._save_config(quiet=True)
                 self.after(0, done)
@@ -8048,7 +8299,7 @@ class App(tk.Tk):
                 return 0.0
         cpd, epc = num("chaos_per_div"), num("ex_per_chaos")
         orb_prices = self._g_prices()
-        league = self._league_guess()
+        league = (self.vars["league"].get() or "").strip() or "Standard"
         to_ex = lambda ps: [c * epc for c in (TR.to_chaos(p, cpd, epc, orb_prices) for p in ps) if c is not None]
         bx = px = None
         note = ""
@@ -9424,6 +9675,9 @@ class App(tk.Tk):
             rows = t.family.tiers.get(t.tiers[-1]) or t.family.tiers.get("T1") or []
             if rows:
                 groups.append(TR.tier_line(rows[0]["Mod"]))
+        league = (self.vars["league"].get() or "").strip()
+        manual = bool(self.vars["league_manual"].get())
+
         def num(k):
             try:
                 return float(str(self.vars[k].get()).replace(",", ""))
@@ -9441,7 +9695,13 @@ class App(tk.Tk):
 
         def work():
             try:
-                lg = self._league_now()
+                lg = league
+                if not manual:
+                    try:
+                        lg = AX.pick_league(league, AX.fetch_leagues())
+                    except Exception:
+                        pass
+                lg = lg or "Standard"
                 index = TR.StatIndex(TR.load_stats(cache))
                 fq, used, skipped = TR.finished_query(cls, base, ilvl, groups, need, index, local)
                 client = TR.TradeClient(APP_VERSION)
@@ -9515,15 +9775,17 @@ class App(tk.Tk):
         def work():
             try:
                 leagues = AX.fetch_leagues()
-                lg = AX.pick_league(league, leagues, self._hc())
+                lg = AX.pick_league(league, leagues, self.vars["league_manual"].get())
                 prices = AX.fetch_prices(lg)
                 c, d, e = prices.get("chaos orb"), prices.get("divine orb"), prices.get("exalted orb")
                 if not (c and d and e):
                     raise ValueError("Chaos, Divine or Exalted price missing.")
 
                 def done():
-                    if not self._take_prices(lg, prices, d / c, c / e):
-                        return                       # league switched while this was on the way
+                    self.vars["league"].set(lg)
+                    self.vars["chaos_per_div"].set(f"{d / c:.2f}")
+                    self.vars["ex_per_chaos"].set(f"{c / e:.2f}")
+                    self.vars["orb_prices"].set(json.dumps(prices))
                     self.pl_note.config(text=f"Prices from poe.ninja ({lg}), {time.strftime('%H:%M')}.")
                     self._save_config(quiet=True)
                 self.after(0, done)
@@ -9567,22 +9829,12 @@ class App(tk.Tk):
                 self.q.put(("upd_none", quiet, info["version"] if info else None))
         threading.Thread(target=work, daemon=True).start()
 
-    @staticmethod
-    def _upd_url(info):
-        """(download, checksum) for this copy: the .exe for a Windows build, the script zip when run from the
-        scripts, nothing for a Linux / Mac build (releases have no such file: the download page opens instead,
-        so a Windows .exe is never written over it)."""
-        if not getattr(sys, "frozen", False):
-            return info.get("zip_url"), info.get("zip_sha")
-        if IS_WIN:
-            return info.get("exe_url"), info.get("exe_sha")
-        return None, None
-
     def _update_msg(self, kind, args):
         lbl = getattr(self, "upd_lbl", None)
         if kind == "upd_found":
             info = self.update_info = args[0]
-            can = self._upd_url(info)[0]
+            frozen = getattr(sys, "frozen", False)
+            can = info["exe_url"] if frozen else info["zip_url"]
             self.upd_bar_lbl.config(text=f"Update available: version {info['version']}  (you have {APP_VERSION})")
             self.upd_btn.config(state="normal", text="Update" if can else "Open download page")
             self.update_bar.pack(fill="x", padx=12, pady=(8, 0), before=self.tabs)
@@ -9630,8 +9882,8 @@ class App(tk.Tk):
         if self._running() or self._countdown_job:
             self.upd_bar_lbl.config(text="Stop the current run first, then update.")
             return
-        url, sha = self._upd_url(info)
         frozen = getattr(sys, "frozen", False)
+        url, sha = (info["exe_url"], info["exe_sha"]) if frozen else (info["zip_url"], info["zip_sha"])
         if not url:
             import webbrowser
             webbrowser.open(info.get("page") or UP.RELEASES_PAGE)
@@ -9840,24 +10092,6 @@ class App(tk.Tk):
         self.lang_note = ttk.Label(f, text="", style="Muted.TLabel")
         self.lang_note.grid(row=3, column=0, sticky="w")
         self.after(1200, self._lang_start)
-
-        cl, fl = self._card(sl, "LEAGUE")
-        cl.pack(fill="x", pady=(0, 12))
-        lgr = ttk.Frame(fl, style="Card.TFrame")
-        lgr.grid(row=1, column=0, sticky="w")
-        ttk.Label(lgr, text="League", style="TLabel").pack(side="left")
-        self._league_box(lgr).pack(side="left", padx=(12, 0))
-        lname = ttk.Label(lgr, text="", style="Muted.TLabel")
-        lname.pack(side="left", padx=(10, 0))
-        self._league_names = getattr(self, "_league_names", []) + [lname]
-        InfoIcon(lgr, "Softcore is the current league, Hardcore its HC twin. It follows a new league by itself, so "
-                      "you don't pick again next season. Changing it fetches that league's prices; until they "
-                      "arrive, prices show as unknown.").pack(side="left", padx=(6, 0))
-        ttk.Label(fl, text="Every price, market check and trade search uses this league.",
-                  style="Muted.TLabel").grid(row=2, column=0, sticky="w", pady=(6, 0))
-        self.league_note = ttk.Label(fl, text="", style="Muted.TLabel")
-        self.league_note.grid(row=3, column=0, sticky="w")
-        self._league_show()
 
         c1, f1 = self._card(sl, "CLICKING AND READING")
         c1.pack(fill="x", pady=(0, 12))
@@ -13363,20 +13597,13 @@ class StatPicker(tk.Toplevel):
             ttk.Label(f, text=label, style="Muted.TLabel").grid(row=r, column=0, sticky="w", pady=3, padx=(0, 10))
             e = ttk.Entry(f, textvariable=self.app.vars[key], width=9)
             e.grid(row=r, column=1, sticky="w")
-            e.bind("<KeyRelease>", lambda ev: (self.app.vars["prices_league"].set(self.app._league_guess()),
-                                               self.app._league_show(), self._show_money()))
+            e.bind("<KeyRelease>", lambda ev: self._show_money())
             r += 1
         ttk.Label(f, text="League", style="Muted.TLabel").grid(row=r, column=0, sticky="w", pady=3, padx=(0, 10))
-        lgr = ttk.Frame(f, style="Card.TFrame")
-        lgr.grid(row=r, column=1, sticky="w")
-        self.league_box = self.app._league_box(lgr)
-        self.league_box.pack(side="left")
-        lname = ttk.Label(lgr, text="", style="Muted.TLabel")
-        lname.pack(side="left", padx=(8, 0))
-        self.app._league_names = getattr(self.app, "_league_names", []) + [lname]
-        self.app._league_show()
-        Tooltip(self.league_box, "Softcore or Hardcore, the same choice as in Settings. Prices and trade searches "
-                                 "use the current league of that kind.")
+        self.league_box = ttk.Combobox(f, textvariable=self.app.vars["league"], width=16,
+                                       values=[self.app.vars["league"].get()] if self.app.vars["league"].get() else [])
+        self.league_box.grid(row=r, column=1, sticky="w")
+        self.league_box.bind("<<ComboboxSelected>>", lambda ev: self.app.vars["league_manual"].set(True))
         r += 1
         ttk.Button(f, text="Get live prices", command=self._fetch_prices).grid(row=r, column=0, columnspan=2,
                                                                                 sticky="ew", pady=(8, 0))
@@ -13525,7 +13752,7 @@ class StatPicker(tk.Toplevel):
         def work():
             try:
                 leagues = AX.fetch_leagues()
-                lg = AX.pick_league(league, leagues, self.app._hc())
+                lg = AX.pick_league(league, leagues, self.app.vars["league_manual"].get())
                 prices = AX.fetch_prices(lg)
                 c, d, e = prices.get("chaos orb"), prices.get("divine orb"), prices.get("exalted orb")
                 if not (c and d and e):
@@ -13542,9 +13769,13 @@ class StatPicker(tk.Toplevel):
             self.price_note.config(text="Couldn't reach poe.ninja. Type prices in.")
             self.app._log(f"Price fetch failed: {err}", RED)
             return
-        if not self.app._take_prices(league, prices, cpd, epc):
-            self.price_note.config(text="League changed meanwhile: press Get live prices again.")
-            return
+        if leagues:
+            self.league_box.config(values=leagues)
+        self.app.vars["league"].set(league)
+        self.app.vars["chaos_per_div"].set(f"{cpd:.2f}")
+        self.app.vars["ex_per_chaos"].set(f"{epc:.2f}")
+        if prices:
+            self.app.vars["orb_prices"].set(json.dumps(prices))
         self.price_note.config(text=f"poe.ninja, {time.strftime('%H:%M')}")
         self.app.ta_update_estimate()
         if self.app.targets:

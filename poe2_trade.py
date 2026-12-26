@@ -4,6 +4,7 @@ The trade site's own stat list (api/trade2/data/stats) maps each mod line ("+# t
 id. It is downloaded once and cached for a week next to the config. A search opens in the browser as
 https://www.pathofexile.com/trade2/search/poe2/<league>?q=<query>. Nothing is bought or listed; it only
 opens a search page."""
+import copy
 import json
 import os
 import re
@@ -19,17 +20,25 @@ STATS_URL = "https://www.pathofexile.com/api/trade2/data/stats"
 SEARCH_URL = "https://www.pathofexile.com/trade2/search/poe2/{league}?q={q}"
 CACHE_DAYS = 7
 UA = "RollsOfExile (crafting helper; price check opens one search page)"
-LOCAL_CLASSES = {"Body Armours", "Boots", "Gloves", "Helmets", "Shields", "Tower Shields", "Crest Shields", "Targes",
-                 "Bucklers", "Foci", "Quivers"}   # + every weapon (Category Weapons): their own stats are "(Local)"
+# The site has some stats twice: "(Local)" is the item's own (a bow's attack speed), the other one the character's (attack speed on gloves).
+LOCAL_CLASSES = {"Body Armours", "Boots", "Gloves", "Helmets", "Shields", "Tower Shields", "Crest Shields", "Targes", "Bucklers", "Foci"}
+WEAPON_CLASSES = {"Bows", "Claws", "Crossbows", "Daggers", "Flails", "One Hand Axes", "One Hand Maces", "One Hand Swords", "Quarterstaves", "Sceptres",
+                  "Spears", "Staves", "Talismans", "Traps", "Two Hand Axes", "Two Hand Maces", "Two Hand Swords", "Wands"}
+ARMOUR_OWN = re.compile(r"armour|evasion|energy shield|block chance", re.I)      # armour's own lines: not its attack speed or accuracy
 TYPE_FOR_FLAG = {"fractured": "fractured", "desecrated": "desecrated", "crafted": "crafted", "rune": "rune",
                  "implicit": "implicit", "enchant": "enchant"}
+
+
+def own_lines(cls):
+    """Which lines of this kind of item are its own for find_all(): "weapon", "armour" (its defences and block) or "" (none: jewellery, quivers, jewels)."""
+    return "weapon" if cls in WEAPON_CLASSES else "armour" if cls in LOCAL_CLASSES else ""
 
 
 def _norm(text):
     """Mod text without numbers, sign or "(Local)": the trade list writes "# to maximum Life" for "+12 to ..."."""
     t = AX.template(text)
     t = re.sub(r"\s*\(local\)$", "", t)
-    return re.sub(r"^[+-](?=#)", "", t)
+    return re.sub(r"[+-](?=#)", "", t)
 
 
 def load_stats(cache_path, fetch=True, now=None):
@@ -78,8 +87,8 @@ class StatIndex:
             self.by.setdefault((e["type"], _norm(e["text"])), []).append(e)
 
     def find_all(self, line, kind="explicit", local=False):
-        """Every filter id that can stand for one mod line ([] if none). local: prefer a "(Local)" stat (weapon/
-        armour own stats). The live list has some texts twice with no "(Local)" mark (e.g. local and global
+        """Every filter id that can stand for one mod line ([] if none). local: what own_lines() says, or True: prefer
+        a "(Local)" stat. The live list has some texts twice with no "(Local)" mark (e.g. local and global
         "#% increased Critical Hit Chance"); then all of them come back and the search takes any one."""
         cands = self.by.get((kind, _norm(line))) or (self.by.get(("explicit", _norm(line))) if kind != "explicit"
                                                       else None)
@@ -87,8 +96,15 @@ class StatIndex:
             return []
         loc = [c for c in cands if c["text"].lower().endswith("(local)")]
         glob = [c for c in cands if c not in loc]
-        pick = (loc or glob) if local else (glob or loc)
+        pick = (loc or glob) if local and (local != "armour" or ARMOUR_OWN.search(line)) else (glob or loc)
         return [c["id"] for c in pick]
+
+    def other_words(self, line, kind="explicit", local=False):
+        """(ids, sign) for a line the site only has in other words: "15% reduced ..." is -15 of "#% increased ..." there (sign -1; its own items say so,
+        25 Dec 2026), "Loads 2 additional bolts" stands under "Loads an additional bolt". ([], 1): it doesn't have it."""
+        less = self.find_all(re.sub(r"\breduced\b", "increased", line, count=1), kind, local) if re.search(r"\breduced\b", line) else []
+        one = re.sub(r"\bUses\b", "Use", re.sub(r"\b\d+ additional (\w+)s\b", r"an additional \1", line))
+        return (less, -1) if less else (self.find_all(one, kind, local) if one != line else [], 1)
 
     def find(self, line, kind="explicit", local=False):
         """The first filter id for one mod line, or None."""
@@ -108,9 +124,10 @@ def line_value(line):
 
 def build_query(text, index, pct=90, category_weapon=False):
     """(query dict, used lines, skipped lines) for the copied item text. Each explicit mod becomes an "and"
-    filter with min = pct% of the rolled value (rounded down; for negative values no minimum)."""
+    filter with min = pct% of the rolled value (rounded down; for negative values no minimum). category_weapon:
+    it's a weapon, also when its kind isn't in WEAPON_CLASSES yet."""
     info = AX.parse_item(text)
-    local = category_weapon or info.get("item_class") in LOCAL_CLASSES
+    local = own_lines(info.get("item_class")) or ("weapon" if category_weapon else "")
     filters, either, used, skipped = [], [], [], []
     lines = []
     unique = (info.get("rarity") or "").lower() == "unique"
@@ -123,8 +140,11 @@ def build_query(text, index, pct=90, category_weapon=False):
         for b in info["other"]:
             kind = "implicit" if b["affix"].lower() == "implicit" else "explicit"
             lines += [(re.sub(r"\s*[—–-]\s*Unscalable Value$", "", l), kind) for l in b["lines"]]
-    else:
-        lines = [(l, "explicit") for l in _mod_lines(info)]
+    else:                                         # copied without details: the mark behind a line says what it is
+        for l in _mod_lines(info):
+            flag = (re.search(r"\(([a-z]+)\)\s*$", l.lower()) or ["", ""])[1]
+            if flag not in ("implicit", "rune", "enchant"):      # the base's own line and what's in the sockets aren't mods; enchantments come below
+                lines.append((re.sub(r"\s*\([a-z]+\)\s*$", "", l, flags=re.I) if flag in TYPE_FOR_FLAG else l, TYPE_FOR_FLAG.get(flag, "explicit")))
     have = {l for l, _k in lines}
     for raw in (text or "").replace("\r", "").split("\n"):        # enchantments (Vaal corruption and others)
         s = raw.strip()
@@ -203,6 +223,10 @@ class RateLimited(Exception):
     pass
 
 
+class TooComplex(Exception):
+    """The site won't take a search with so many parts from somebody who isn't logged in."""
+
+
 def tier_line(mod_text):
     """A tier's text at its lowest roll: '(170-179)% increased ...' -> '170% increased ...'; hybrid mods
     ('a / b') -> two lines."""
@@ -222,8 +246,8 @@ def finished_query(cls, base, ilvl, target_lines, need, index, local):
     q, used, skipped = build_query(finished_item_text(cls, base, ilvl, lines), index, 100, local)
     if need < len(target_lines):
         flat = list(q["query"]["stats"][0]["filters"])
-        for g in q["query"]["stats"][1:]:
-            flat += g["filters"][:1]
+        for g in q["query"]["stats"][1:]:         # a stat the site has twice with the same words: an item has one of the two
+            flat += g["filters"]
         q["query"]["stats"] = [{"type": "count", "value": {"min": need}, "filters": flat}]
     q["query"].setdefault("filters", {})["type_filters"] = {"filters": {"rarity": {"option": "nonunique"}}}
     q["query"]["status"] = {"option": MARKET_STATUS}
@@ -299,8 +323,7 @@ def price_summary(values):
     v = sorted(x for x in values if x is not None and x >= 0)
     if not v:
         return None
-    return {"n": len(v), "min": round(v[0], 1), "low": round(sum(v[:5]) / len(v[:5]), 1),
-            "median": round(v[len(v) // 2], 1)}
+    return {"n": len(v), "min": round(v[0], 4), "low": round(sum(v[:5]) / len(v[:5]), 4), "median": round(v[len(v) // 2], 4)}       # 1 Exalted Orb is 0.03 Chaos
 
 
 _MARKUP = re.compile(r"\[([^\]|]*)\|?([^\]]*)\]")
@@ -333,21 +356,106 @@ def seller_summary(rows):
             "low": sum(v[:5]) / len(v[:5])}
 
 
+# The trade site has a second limit that its counters (X-Rate-Limit-*) don't show: more than 30 requests of any kind in 10 minutes, and every request is answered
+# with 429 and "Retry-After: 600". Worked out on 25 Dec 2026 from 228 requests with four lockouts, while the counters were at half of their limits: with windows
+# of 600 s, counted Cloudflare's way (this window, and of the one before the share that is still in reach), all four were above 30 and everything else at 30 or
+# less. No other length fits. The app stays below it: the rest is for the player's own browser, which counts, too.
+WINDOW, LIMIT, AT_MOST = 600, 30, 26
+
+
+def how_long(secs):
+    secs = round(secs)
+    return f"{secs} s" if secs < 90 else f"{secs // 60} min {secs % 60} s"
+
+
+class Brake:
+    """What the app has asked the trade site for. The site counts per internet address, so all pages share one."""
+    def __init__(self):
+        self.last, self.until, self.at, self.pause, self.lock, self.known = 0.0, {}, [], 0.0, threading.RLock(), {}
+
+    def full(self, now):
+        """What the site would count with one more request at this time. Its windows can start any time, and of the one before it counts the share that
+        is still in reach (Cloudflare's way), so this is the worst of all of them."""
+        near = [t for t in self.at if now - t < 2 * WINDOW]
+        return 1 + max(sum(t >= start for t in near) + sum(start - WINDOW <= t < start for t in near) * (1 - (now - start) / WINDOW)
+                       for start in [now] + [t if now - t < WINDOW else t + WINDOW for t in near])
+
+    def wait(self, now, most=AT_MOST):
+        """Seconds until there is room for one more."""
+        early, late = 0.0, 0.0 if self.full(now) <= most else 2.0 * WINDOW
+        while late - early > 0.5:                                   # it only gets less while nothing is asked
+            half = (early + late) / 2
+            early, late = (early, half) if self.full(now + half) <= most else (half, late)
+        return late
+
+    def sent(self, now):
+        self.last, self.at = now, [t for t in self.at if now - t < 2 * WINDOW] + [now]
+
+    def opened(self, now):
+        """A search was opened in the player's browser: that page asks twice, from the same address."""
+        self.at = [t for t in self.at if now - t < 2 * WINDOW] + [now, now]
+
+    def risky(self, now):
+        """Whether one more page in the browser could lock him out."""
+        return self.full(now) + 1 > LIMIT
+
+    def times(self, now, wall):
+        """When it asked, by the clock on the wall: for the settings, because the site doesn't forget when the app is started again."""
+        return [round(wall - (now - t), 1) for t in self.at if now - t < 2 * WINDOW]
+
+    def recall(self, times, now, wall):
+        old = [now - (wall - t) for t in times if isinstance(t, (int, float)) and 0 <= wall - t < 2 * WINDOW] if isinstance(times, list) else []
+        self.at = sorted(old + self.at)
+
+    def hold(self, kind, until):
+        self.until[kind] = max(self.until.get(kind, 0), until)
+
+
+BRAKE = Brake()
+
+
+def _too_many(secs):
+    return RateLimited("too many requests: try again in " + (f"{int(-(-secs // 60))} minutes" if secs > 90 else "a minute"))
+
+
 class TradeClient:
-    """The trade site's API, gently: one request at a time, at least `gap` seconds apart, and it follows the
-    site's rate-limit headers (X-Rate-Limit-*, Retry-After). 429 or a long wait -> RateLimited."""
-    def __init__(self, version, gap=1.5, opener=None, sleep=None, clock=None):
+    """The trade site's API, gently: one request at a time, at least `gap` seconds apart, so many in ten minutes (Brake), and
+    it follows the site's rate-limit headers (X-Rate-Limit-*, Retry-After). RateLimited: 429, or the site or the brake wants it to wait for long
+    (the brake: longer than `patience`)."""
+    def __init__(self, version, gap=1.5, opener=None, sleep=None, clock=None, brake=None, patience=90):
         self.ua = TRADE_UA.format(ver=version)
         self.gap = gap
         self.opener = opener or urllib.request.urlopen
         self.sleep = sleep or time.sleep
-        self.clock = clock or time.time
-        self.last = 0.0
-        self.wait_until = 0.0
-        self.lock = threading.RLock()
+        self.clock = clock or time.monotonic
+        self.brake = brake or (Brake() if opener else BRAKE)
+        self.patience, self.stop, self.most = patience, None, AT_MOST
 
-    def _limits(self, headers):
-        """Wait before the next request if any window is nearly used up."""
+    def patient(self, stop=None, room=0):
+        """The same one for a long list: it rather waits for minutes than gives up, until stop() says so. room: how many requests it leaves for others, so
+        that one price can still be checked while it runs."""
+        other = copy.copy(self)
+        other.patience, other.stop, other.most = 2 * WINDOW, stop, AT_MOST - room
+        return other
+
+    def book(self, n):
+        """For a check that needs up to n answers to say anything: RateLimited at once when there isn't room for all of them within `patience`."""
+        w = self.brake.wait(self.clock(), self.most - n + 1)
+        if w > self.patience:
+            raise _too_many(w)
+
+    def _known(self, what, query, league, ask):
+        """An answer about prices. The same question within ten minutes isn't asked again, whichever page asks: requests are scarce."""
+        key, now, known = json.dumps([what, league, query], sort_keys=True), self.clock(), self.brake.known
+        if key not in known or now - known[key][0] > WINDOW:
+            answer = ask()
+            for old in [k for k, (t, _a) in list(known.items()) if now - t > WINDOW]:
+                known.pop(old, None)
+            known[key] = (self.clock(), answer)
+        return known[key][1]
+
+    def _limits(self, headers, kind):
+        """Wait before the next request of this kind if any window is nearly used up: searches and fetches are counted apart."""
         for rule_h, state_h in (("X-Rate-Limit-Ip", "X-Rate-Limit-Ip-State"),
                                 ("X-Rate-Limit-Account", "X-Rate-Limit-Account-State")):
             rules, states = headers.get(rule_h), headers.get(state_h)
@@ -360,48 +468,63 @@ class TradeClient:
                 except ValueError:
                     continue
                 if banned:
-                    self.wait_until = max(self.wait_until, self.clock() + banned)
+                    self.brake.hold(kind, self.clock() + banned)
                 elif hits >= hits_max - 1:
-                    self.wait_until = max(self.wait_until, self.clock() + period)
+                    self.brake.hold(kind, self.clock() + period)
 
-    def _req(self, url, body=None, max_wait=90):
-        with self.lock:                          # several features share one client: one request at a time
-            return self._req1(url, body, max_wait)
+    def _req(self, url, body=None):
+        b, kind = self.brake, "fetch" if "/fetch/" in url else "search"
+        while True:
+            with b.lock:                         # one request at a time. Nobody holds it while he waits: a price check of one item is told at once
+                now = self.clock()
+                own, site = b.wait(now, self.most), max(b.until.get(kind, 0), b.until.get("all", 0)) - now
+                if own > self.patience or site > 90:
+                    raise _too_many(max(own, site))
+                wait = max(own, site, b.last + self.gap - now)
+                if wait <= 0:
+                    return self._send(url, body, kind)
+            b.pause, over = now + wait, False    # a page can say how long
+            while self.stop and not over and self.clock() < now + wait - 1:
+                self.sleep(1)
+                over = self.stop()
+            if not over:
+                self.sleep(max(0, now + wait - self.clock()))
+            b.pause = 0.0
+            if over:
+                raise RateLimited("stopped")
 
-    def _req1(self, url, body=None, max_wait=90):
-        now = self.clock()
-        wait = max(self.last + self.gap, self.wait_until) - now
-        if wait > max_wait:
-            raise RateLimited(f"the trade site asks to wait {int(wait)} s")
-        if wait > 0:
-            self.sleep(wait)
+    def _send(self, url, body, kind):
+        b = self.brake
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req = urllib.request.Request(url, data=data, method="POST" if body is not None else "GET",
                                      headers={"User-Agent": self.ua, "Content-Type": "application/json",
                                               "Accept": "application/json"})
-        self.last = self.clock()
+        b.sent(self.clock())
         try:
             with self.opener(req, timeout=20) as r:
-                self._limits(r.headers)
+                self._limits(r.headers, kind)
                 return json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
-            self._limits(e.headers or {})
+            self._limits(e.headers or {}, kind)
             if e.code == 429:
                 try:
                     secs = int((e.headers or {}).get("Retry-After", 60))
                 except ValueError:
                     secs = 60
-                self.wait_until = max(self.wait_until, self.clock() + secs)
-                left = int(self.wait_until - self.clock())
-                raise RateLimited("too many requests: try again in "
-                                  + (f"{left // 60 + (left % 60 > 0)} minutes" if left > 90 else "a minute"))
+                b.hold("all", self.clock() + secs)
+                raise _too_many(secs)
+            if e.code == 400 and b"too complex" in (e.read() or b"").lower():
+                raise TooComplex("Query is too complex.") from None
             raise
 
-    def listings(self, query, league, n=20):
-        """(total listings, [(price dict or None, seller account)] of the cheapest n): a market price needs to know
-        how many sellers it comes from."""
+    def listings(self, query, league, n=10):
+        """(total listings, [(price dict or None, seller account)] of the cheapest n sellers, each one's cheapest copy): a market price needs to
+        know how many sellers it comes from."""
+        return self._known(["listings", n], query, league, lambda: self._listings(query, league, n))
+
+    def _listings(self, query, league, n):
         lg = urllib.parse.quote(league)
-        res = self._req(f"{TRADE_API}/search/poe2/{lg}", query)
+        res = self._req(f"{TRADE_API}/search/poe2/{lg}", one_per_seller(query))
         ids = (res.get("result") or [])[:n]
         out = []
         for i in range(0, len(ids), 10):                 # the fetch call takes 10 items at a time
@@ -415,6 +538,9 @@ class TradeClient:
         """(total listings, [(price dict or None, seller, [(stat line, affix name or None)])] of the first n):
         Appraise reads which stats the listed items carry (explicit, fractured and essence lines). The PoE2 site
         sends each line as {"description": "+43 to maximum [Life|Life]", "mods": [{"name": "Fecund", ...}]}."""
+        return self._known(["items", n], query, league, lambda: self._items(query, league, n))
+
+    def _items(self, query, league, n):
         lg = urllib.parse.quote(league)
         res = self._req(f"{TRADE_API}/search/poe2/{lg}", query)
         ids = (res.get("result") or [])[:n]
@@ -428,11 +554,31 @@ class TradeClient:
                 out.append((lst.get("price"), (lst.get("account") or {}).get("name") or "?", lines))
         return res.get("total", len(ids)), out
 
+    def search(self, query, league):
+        """(total listings, the ids of the first 100, the search's own id for fetch)"""
+        res = self._req(f"{TRADE_API}/search/poe2/{urllib.parse.quote(league)}", query)
+        ids = res.get("result") or []
+        return res.get("total", len(ids)), ids, res.get("id", "")
+
+    def fetch(self, ids, search):
+        """The site's own answer for up to ten listings of a search."""
+        got = self._req(f"{TRADE_API}/fetch/{','.join(ids[:10])}?query={search}&realm=poe2")
+        return [it for it in got.get("result") or [] if it]
+
+    def entries(self, query, league, n=20):
+        """(total listings, the site's own answer for the first n): the Upgrades page puts whole items on the player's build."""
+        total, ids, which = self.search(query, league)
+        ids = ids[:n]
+        return total, [it for i in range(0, len(ids), 10) for it in self.fetch(ids[i:i + 10], which)]
+
     def prices(self, query, league, n=10):
         """(total listings, [price dicts]): the cheapest copy of each of the first n sellers, so a summary of them
         counts sellers, not listings (one seller with ten copies isn't a market price). The search asks the site for
         one listing per seller, and repeats of a seller are dropped here too. A listing with no account name counts
         as its own seller."""
+        return self._known(["prices", n], query, league, lambda: self._prices(query, league, n))
+
+    def _prices(self, query, league, n):
         lg = urllib.parse.quote(league)
         res = self._req(f"{TRADE_API}/search/poe2/{lg}", one_per_seller(query))
         ids = (res.get("result") or [])[:n]

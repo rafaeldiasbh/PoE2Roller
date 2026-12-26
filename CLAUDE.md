@@ -76,7 +76,7 @@ Done means all seven steps are finished or the report says which one wasn't and 
 
 ## Hard limits (owner's decisions)
 
-- Nothing that evades detection: no input randomisation. Keep the at-your-own-risk notice.
+- Players can set every delay themselves (owner, 23 Dec 2026). Keep the at-your-own-risk notice.
 - Anything that clicks in the game has an emergency stop hotkey.
 - Anything that clicks, types or moves the mouse is blocked in Safe with `_no_input()` and covered in
   `tests/smoke_safe.py`. In Safe the app never presses a key at all.
@@ -121,6 +121,8 @@ Read these when the task needs them:
 | Game patch, rebuilding data | `.claude/skills/patch-day/SKILL.md` (the owner types `/patch-day`) |
 | Roll weights | `claude/project-notes.md`: search "Roll weights" |
 | Releases, updater, the PC test setup | `claude/project-notes.md`: search "Releases", "Updater", "claude_test" |
+| A Discord announcement | `claude/discord-post.md`: the fixed text, and where the patch notes go |
+| Linux and Mac (Safe only) | the top of `poe2_desktop.py`; `claude/project-notes.md`: search "Linux and Mac" |
 | Finding orbs on screen, lessons from the PoE1 app | `claude/roller-handoff.md` |
 
 ## Keeping this file useful

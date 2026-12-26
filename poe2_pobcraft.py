@@ -13,7 +13,7 @@ import urllib.request
 import zipfile
 import xml.etree.ElementTree as ET
 
-from poe2_affixes import data_slots, template, ladders
+from poe2_affixes import data_slots, template, ladders, req_text
 from poe2_build import decode
 
 UA = "RollsOfExile/{ver} (+https://github.com/Tooshort14/RollsOfExile)"
@@ -161,8 +161,9 @@ def _int(line):
 
 
 class Stage:
-    def __init__(self, title, items):
-        self.title, self.items = title, items
+    """code: the Path of Building code it is from ("": a build file, which has no numbers), own: its name in there."""
+    def __init__(self, title, items, code="", own=""):
+        self.title, self.items, self.code, self.own = title, items, code, own
 
 
 class PobBuild:
@@ -200,7 +201,7 @@ class PobBuild:
             if got:
                 if s.get("id") == active:
                     self.active = len(self.stages)
-                self.stages.append(Stage(title, got))
+                self.stages.append(Stage(title, got, code, title))
 
     @staticmethod
     def _jewels(root, texts):
@@ -237,7 +238,7 @@ class PobBuild:
             while t in names:
                 t, n = f"{base} ({n})", n + 1
             names.add(t)
-            self.stages.append(Stage(t, st.items))
+            self.stages.append(Stage(t, st.items, st.code, st.own))
             added.append(t)
         return added
 
@@ -410,10 +411,11 @@ def families(pool_one, names, des_one=None):
     return [f for f in out if f.tiers and f.temps]
 
 
-def match_item(item, pool_one, names, des_one=None, cap=3):
-    """(matches, leftover lines) for one item's explicit mods. Mod ids PoB saved for a crafted item win; else the
-    smallest set of stat families that explains every line with values they can roll (so '85% increased Armour
-    and Evasion' + '+152 to maximum Life' is two stats, not the hybrid one that can't reach 85%)."""
+def match_item(item, pool_one, names, des_one=None, slots=(3, 3)):
+    """(matches, leftover lines) for one item's explicit mods. slots: (prefixes, suffixes) it can hold. Mod ids PoB
+    saved for a crafted item win; else the smallest set of stat families that explains every line with values they can
+    roll (so '85% increased Armour and Evasion' + '+152 to maximum Life' is two stats, not the hybrid one that can't
+    reach 85%)."""
     fams = families(pool_one, names, des_one)
     lines = []
     for text, flags in item.mods:
@@ -440,9 +442,9 @@ def match_item(item, pool_one, names, des_one=None, cap=3):
     want_des = any("desecrated" in fl for _t, _v, _x, fl in lines)
     cands = [f for f in fams if f.temps <= set(temps) and (not f.desecrated or want_des)]
     best = None
-    for n in range(1, min(len(cands), 2 * cap) + 1):
+    for n in range(1, min(len(cands), sum(slots)) + 1):
         for combo in itertools.combinations(cands, n):
-            got = _assign(combo, temps, cap)
+            got = _assign(combo, temps, slots)
             if got is None:
                 continue
             score = (got[0], n, got[2])
@@ -482,14 +484,14 @@ def _tier_range(f, temp, tier):
     return next(((lo, hi) for t, lo, hi in parts if t == temp), (0, 0))
 
 
-def _assign(combo, temps, cap):
-    """None if these families can't all be on one item (each family once, at most `cap` prefixes and suffixes,
+def _assign(combo, temps, slots):
+    """None if these families can't all be on one item (each family once, at most `slots` prefixes and suffixes,
     every value within what they can roll), else (lines left unexplained, {family: {template: (value, text, flags,
     [other families adding to the same line])}}, values under the lowest roll). Several lines with one pattern go one
     family each, biggest value to the family that rolls highest; one line with several families is their sum. A
     little over the top is allowed (a sanctified item: x1.22); a value under the lowest tier (a guide written for an
     older patch, or typed by hand) counts as that stat's lowest tier."""
-    if sum(1 for f in combo if f.side == "prefix") > cap or sum(1 for f in combo if f.side == "suffix") > cap:
+    if any(sum(1 for f in combo if f.side == side) > n for side, n in zip(("prefix", "suffix"), slots)):
         return None
     if len({(f.side, f.family) for f in combo}) < len(combo):
         return None
@@ -621,14 +623,6 @@ def defences(base_def, lines):
     return {k: (int((v + flat[k]) * (1 + inc[k] / 100) + 0.5), bool(flat[k] or inc[k])) for k, v in base_def.items()}
 
 
-def req_text(req):
-    """'Requires: Level 80, 63 Str, 63 Dex' from [level, str, dex, int]."""
-    if not req or not any(req):
-        return ""
-    parts = ([f"Level {req[0]}"] if req[0] else []) + [f"{v} {n}" for v, n in zip(req[1:], ("Str", "Dex", "Int")) if v]
-    return "Requires: " + ", ".join(parts)
-
-
 def stats_box(base, cls, base_stats, rows, ilvl, view, names, item=None, title=None):
     """What the game's hover box would show for this item. rows: [("tier", Fam, floor)] for stats with tiers,
     [("text", game text with ranges, kind)] for others (kind "essence", "desecrated"...). view: VIEWS; "build"
@@ -686,12 +680,23 @@ def buy_known(p):
     return bool(p) and p.get("buy") is not None and p.get("sellers", 0) >= MIN_SELLERS
 
 
+COUNTING = "24 Dec 2026"          # part of every saved price: a new date when prices are worked out another way, and the old ones are asked for again
+
+
+def upgrade_known(p):
+    """Crafting on the item of an earlier stage, with everything it takes priced."""
+    up = (p or {}).get("up")
+    return bool(up) and up.get("cost") is not None and not up.get("unknown")
+
+
 def item_choice(p):
-    """("craft" or "buy", cost in Divine Orbs) for the cheaper known way to get one item, or (None, None). A craft
+    """("craft", "buy" or "upgrade", cost in Divine Orbs) for the cheapest known way to get one item, or (None, None). A craft
     with an unpriced part costs at least its priced part, so a market price below that still wins."""
     ways = [(p["craft"], "craft")] if craft_known(p) else []
     if buy_known(p) and (ways or p.get("craft") is None or p["buy"] <= p["craft"]):
         ways.append((p["buy"], "buy"))
+    if upgrade_known(p):
+        ways.append((p["up"]["cost"], "upgrade"))
     if not ways:
         return None, None
     cost, how = min(ways)
@@ -702,8 +707,9 @@ def save_up(rows):
     """What a stage costs. rows: [(label, price dict or None, done)]; a price dict has craft and bad (9 in 10
     crafts cost less) in Divine Orbs, unknown (unpriced currencies or base), uses {currency: count}, buy and
     sellers. Done items are left out. An item with no known price is listed in unknown and never counted as 0.
-    Returns {mix, mix_bad, buy_in_mix, currencies, craft_all: (div, unknown labels), buy_all, unknown, done}."""
-    out = {"mix": 0.0, "mix_bad": 0.0, "buy_in_mix": 0.0, "currencies": {}, "unknown": [], "done": [], "swingy": []}
+    An upgrade of an earlier stage's item (up) counts only the extra work: that item is paid in its own stage.
+    Returns {mix, mix_bad, buy_in_mix, currencies, craft_all: (div, unknown labels), buy_all, unknown, done, upgrades: [(label, stage)]}."""
+    out = {"mix": 0.0, "mix_bad": 0.0, "buy_in_mix": 0.0, "currencies": {}, "unknown": [], "done": [], "swingy": [], "upgrades": []}
     ca, cu, ba, bu = 0.0, [], 0.0, []
     for label, p, done in rows:
         if done:
@@ -725,12 +731,15 @@ def save_up(rows):
             out["mix_bad"] += cost
             out["buy_in_mix"] += cost
         else:
+            way = p["up"] if how == "upgrade" else p
+            if how == "upgrade":
+                out["upgrades"].append((label, way["stage"]))
             out["mix"] += cost
-            if p.get("bad") is None:             # no 9-in-10 cost: too swingy to bound, said so, never the average
+            if way.get("bad") is None:           # no 9-in-10 cost: too swingy to bound, said so, never the average
                 out["swingy"].append(label)
             else:
-                out["mix_bad"] += p["bad"]
-            for n, c in (p.get("uses") or {}).items():
+                out["mix_bad"] += way["bad"]
+            for n, c in (way.get("uses") or {}).items():
                 out["currencies"][n] = out["currencies"].get(n, 0) + c
     out["craft_all"], out["buy_all"] = (ca, cu), (ba, bu)
     return out
@@ -745,7 +754,7 @@ def corrupted_implicit(item, base_implicits):
                if "rune" not in f and "enchant" not in f)
 
 
-def warnings(item, matches, leftovers, implicit_corrupted=False):
+def warnings(item, matches, leftovers, implicit_corrupted=False, slots=(3, 3)):
     """Plain warnings for one build item: what crafting can't promise, and stat sets no rare can hold."""
     out = []
     if implicit_corrupted:
@@ -756,10 +765,10 @@ def warnings(item, matches, leftovers, implicit_corrupted=False):
                    + SANCTIFY + ".")
     if item.sanctified:
         out.append("The build's item is sanctified: its numbers can be higher than crafting gives.")
-    for side in ("prefix", "suffix"):
+    for side, cap in zip(("prefix", "suffix"), slots):
         n = sum(1 for m in matches if m.side == side)
-        if n > 3:
-            out.append(f"{n} {side}es: a rare holds 3. These can't all be on one item: untick one.")
+        if n > cap:
+            out.append(f"{n} {side}es: a rare holds {cap}. These can't all be on one item: untick one.")
     groups = {}
     for m in matches:
         for g in m.fam.groups:
@@ -767,6 +776,48 @@ def warnings(item, matches, leftovers, implicit_corrupted=False):
     if any(len({id(x.fam) for x in ms}) > 1 for ms in groups.values()):
         out.append("Two of these stats share a mod group, so only one can roll: untick one.")
     return out
+
+
+def upgrade_map(stages, wants):
+    """Which item of an earlier stage can be kept and crafted on for a later one: {id(later item): (earlier stage's title, earlier item)}.
+    stages: [(title, [items])] in order; wants(item): the stats the planner knows on it, a set. It has to be the same base (crafting never
+    changes that), a rare that isn't corrupted, and enough of it has to stay: half its stats, or all of them. One item becomes at most one
+    other. The latest stage before counts first (that is the item the player has by then), then the most shared stats."""
+    out, used = {}, set()
+    for i, (_title, items) in enumerate(stages):
+        pairs = []
+        for back, (title, old) in enumerate(reversed(stages[:i])):
+            for e in old:
+                if e.rarity != "rare" or getattr(e, "corrupted", False) or id(e) in used:
+                    continue
+                for it in items:
+                    if it.rarity == "rare" and it.base == e.base:
+                        have, both = wants(e), wants(it) & wants(e)
+                        if both and 2 * len(both) >= len(have) and (len(both) >= 2 or both == have):
+                            pairs.append((back, -len(both), len(pairs), it, title, e))
+        for _back, _n, _k, it, title, e in sorted(pairs, key=lambda x: x[:3]):
+            if id(it) not in out and id(e) not in used:
+                out[id(it)] = (title, e)
+                used.add(id(e))
+    return out
+
+
+def upgrade_cost(r, worth, name, base="base"):
+    """What crafting an earlier item on costs, from a route search that started with it (its base price: worth, what one of them costs in
+    Divine Orbs, None when unknown). The item itself is paid in its own stage, so it is taken off once; when the craft goes wrong another one
+    is needed, and that counts. base: the item's name in the search (poe2_guide.BASE). {cost, bad (9 in 10 cost less, None: too swingy), unknown, uses, again: how many more of them on average}."""
+    if r is None or not r.done:
+        return {"cost": None, "bad": None, "unknown": [], "uses": {}, "again": 0}
+    again = max(0.0, r.per_item(base) - 1)
+    bad = r.pct_cost(0.9)
+    uses = {n: r.per_item(n) for n, c in r.uses.items() if c and n != base}
+    unknown = sorted(n for n in r.cost_unknown if n != base)
+    if again:
+        uses[f"{name} (another one)"] = again
+        if worth is None:
+            unknown.append(f"another {name}")
+    return {"cost": max(0.0, r.mean_cost() - (worth or 0.0)), "bad": max(0.0, bad - (worth or 0.0)) if bad != float("inf") else None,
+            "unknown": unknown, "uses": uses, "again": again}
 
 
 def later_stage_note(build, stage_title, item):

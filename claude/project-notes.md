@@ -14,9 +14,9 @@ The style guide is the look to keep: colours, fonts, buttons, layout and wording
   - **Chaos spam**: right-clicks the Chaos Orb stack, left-clicks the item, copies it with Ctrl+Alt+C and repeats
     until 1-3 chosen stats (T1, or T1 or T2) are on the item, or a limit is hit. F9 start, F10 pause, F8 stop,
     mouse to a screen corner aborts. Stops on: match, max orbs, the item not changing (stall limit), wrong item
-    type, non-rare item, no item text, no Chaos Orb under the orb spot (read before any click). Dry run moves the mouse without clicking. Fixed waits, no randomisation.
+    type, non-rare item, no item text, no Chaos Orb under the orb spot (read before any click). Dry run moves the mouse without clicking. The waits are the player's (Settings).
     "Regex: choose stats..." opens `StatPicker`: item types in a collapsible side menu (open by default), the
-    T1/T2 list with odds per Chaos Orb, up to 3 chosen stats, and a ROLL COST panel (simulated average, median,
+    T1/T2 list with odds per Chaos Orb, up to 10 chosen stats (MAX_TARGETS), and a ROLL COST panel (simulated average, median,
     90% Chaos Orbs; Divine and Exalted cost from poe.ninja prices or typed ones). The main tab shows the estimate.
     The Chaos picker has a Chaos Orb tier (Orb/Greater/Perfect = added mod level 0/35/50) for odds and price.
     The Chaos picker's Fractured box takes "unknown prefix/suffix" or the exact mod: it fills one slot of its
@@ -82,8 +82,7 @@ The style guide is the look to keep: colours, fonts, buttons, layout and wording
   Rebuild: `python tools/rebuild_data.py` (2026-12-21; fetches the game files itself, all builders in order). The
   /home/claude/... folders named in these notes were in an old Claude workspace and may be gone. Weights:
   `--weights poec_data.json`, with COE_BETA_EXTRA=path for the packed beta file.
-  Every league also: `python tools/build_base_stats.py` (Build crafter stats box; not in rebuild_data.py yet), and
-  update Appraise's built-in stat lists (`WANTED` and `WANTED_REV` in poe2_appraise.py; the owner asked for this
+  Every league also: update Appraise's built-in stat lists (`WANTED` and `WANTED_REV` in poe2_appraise.py; the owner asked for this
   each league, 2026-12-20). tests/smoke_appraise.py checks every listed stat can still roll on its item type.
   `build_tiers.py` (moved into the repo from work/tiers.py) adds the Category column and now keeps Traps; the
   Coin class (league material, unnamed mods) is skipped. New item classes: Tower Shields, Crest Shields, Targes,
@@ -133,10 +132,10 @@ The style guide is the look to keep: colours, fonts, buttons, layout and wording
   (same rules as `Planner.apply`: rarity, open slots, omen side, fractured mods can't be removed, corrupted)
   -> skip without a click; repeat Once / Until a stat lands / Until done (max N); `pl_max_total` cap. Omens:
   the omen stack is copied first (stop if it isn't there: an empty stack would let the orb go through without
-  it), then right-clicked (switches it on). After each use `_read_result`; unchanged = out of currency or
-  wrong position -> stop (mentions a possibly still active omen). Desecrate/Reforge/Upgrade (`TL.RUN_BY_HAND`)
+  it), then switched on (see "Omens in Run in game"). After each use `_read_result`; unchanged = out of currency or
+  wrong position -> stop. Desecrate/Reforge/Upgrade (`TL.RUN_BY_HAND`)
   set the pause and ask the user to do the step, Resume (F10) re-reads the item. Dry run: one look per step,
-  no clicks. Assumes omens are toggled by right-click in the inventory (poe2wiki, 2026-12-14).
+  no clicks.
 - **Stash scanner tab (2026-12-14, owner's idea 5)**: inventory / stash / quad, shared corner positions, own
   `CellGrid` (sc_cells). `_sc_run` hovers and copies each chosen cell (quick copy, never clicks), skips a cell
   whose text equals the cell left or above (`TL.same_item`: big items read once), `AX.analyze_item` ->
@@ -149,6 +148,13 @@ The style guide is the look to keep: colours, fonts, buttons, layout and wording
   - Game 1.0.0.5 (RePoE export 2026-12-17 06:33 UTC): rollable item mods identical to 1.0.0.2.8 (1,590, no
     changes); only the Upgrading Forgemark materials were renamed: `TL.FORGE_MATERIALS` 4th entries are now
     Sanguar Resin / Thread / Oil. The data files were not rebuilt (nothing in them changed).
+  - Game 1.0.1 (export 1.0.1.1.2, 2026-12-24 01:30 UTC; in 0.20.0): all data rebuilt. New: 22 ring and amulet value ranges, two amulets,
+    two essences (rows from poe2db in `PoE2_essences_raw.json`), Eldra's mods on shields and foci, two mods and two Bloodmark stats on
+    sceptres, runeforged daggers, swords and a crossbow, lich tags on dagger, sword and trap mods. `tools/patch_weights.py` puts GGG's
+    announced drop-rate changes on Craft of Exile's weights, once per patch. The source names a new version (version.txt) before its
+    files exist (exported-version.txt): `rebuild_data.py` stops until both agree. A Bloodmark stat that shares its name with another
+    stat of its item type is called "blood:..." (block chance on shields; the planner would have made the Well of Souls' one).
+    Compared with poe2db's 1.0.1 pages for ten item types: no difference in rollable mods. Not tried in the game: the new items.
   - Report a problem (Settings): `TL.problem_report` (version, PC, settings minus `REPORT_SECRET_KEYS`/webhooks,
     last 150 log lines, last item) -> clipboard + `problem_report.txt` + `TL.issue_url` new-issue link.
   - Run route on a grid: `pl_where` single/inventory/stash/quad, `CellGrid` `pl_cells`, shared corner positions,
@@ -206,7 +212,7 @@ The style guide is the look to keep: colours, fonts, buttons, layout and wording
   which the in-app updater offers to everyone. So an approved release = bump APP_VERSION, commit, push.
   Push with `git -c push.negotiate=true push origin main`; check runs with `env -u GH_TOKEN gh api ...`
   (REST only).
-- No input randomization or anything meant to evade detection. Keep the plain at-your-own-risk notice.
+- Players can set every delay themselves (owner, 2026-12-23). Keep the plain at-your-own-risk notice.
 - Any feature that clicks in the game needs an emergency stop hotkey (PoE1 used F9/F10).
 - New screens follow `claude/ui-style.md`: use `_tab`, `_card`, `tipped`, `InfoIcon`, the button styles.
 - Smoke-test with stubbed tkinter before any live testing.
@@ -241,6 +247,16 @@ Owner asleep; asked for features 1,2,3,4,5,7,8,9,10,11,12,13,14,16,17,18,19,20,2
   0.15.0 (crafting companion: What can still roll, Waystone check, luck card, GGG notice, removals) released 2026-12-20 on the owner's go.
   0.17.0 (Build crafter: tier floors, stats box, craft vs buy, save-up; Appraise; chaos spam copy-key and empty-stack
   fixes; trade prices count sellers; error log) pushed 2026-12-21 on the owner's go.
+  0.17.1 (up to 10 stats in Chaos spam and Transmute & Augment, Add all shown, Stop at respects mod groups) pushed
+  2026-12-22 on the owner's go.
+  0.18.0 (My regex on the three rollers; costs, item rules and old prices put right; nothing cut off with display scaling)
+  pushed 2026-12-22 on the owner's go, after the runs with real orbs.
+  0.19.0 (Forgemaster's Bench; orb held with Shift; own click delays; T1 of rune stats, missed clicks, omens in Run in game,
+  late server answers, counts) pushed 2026-12-23 on the owner's go, after the runs with real orbs and omens.
+  0.20.1 (non-Latin keyboards; keys on Shift or Shift + Ctrl; clearer messages) pushed 2026-12-23 on the owner's go, after runs with 10
+  Chaos Orbs.
+  0.23.0 (Upgrades page with the arrow and Keep it; right price questions for speed, accuracy and items copied without details; full cells that
+  looked empty) pushed 2026-12-25 on the owner's go, after tries in real windows on GitHub's Windows machine.
   0.14.0 (step-by-step Craft planner: desecration, Forgemarks, Bloodmarks, Arcane Flux, upgrades, live base prices,
   faster Find routes) released 2026-12-19 on the owner's go.
 - 2026-12-17 evening, after v0.11.0 (not pushed): **My shop** page (Trade & Maps, `poe2_shop.py`, test
@@ -269,6 +285,10 @@ Owner asleep; asked for features 1,2,3,4,5,7,8,9,10,11,12,13,14,16,17,18,19,20,2
 - Releases: PoE2Roller.exe + PoE2Roller-<v>.zip (full), PoE2Roller-Safe.exe (built with --exclude-module
   pyautogui...) + PoE2Roller-Safe-<v>.zip (`make_release_zip.safe_file`: edition file, requirements and launchers
   without pyautogui). The updater takes only its own edition's files (`UP.ASSETS`). Same data folder and config.
+- Discord posts (owner): the top with both editions and all links stay as they are, only the patch notes change, under 2,000
+  characters. Credit every player whose idea or report is in the version, as @name (23 Dec 2026). So far: silverion (Appraise,
+  My regex, Forgemaster's Bench), Tromboli (stuck Alt video, up to 10 stats), Hoody (T1 of rune stats, orb held with Shift),
+  Criket4sv (Russian keyboard, 0.20.1).
 - PC test windows: the owner works on the MAIN monitor. Test/screenshot windows must open on the LEFT side of the
   second monitor (above the main one: work area x -828..4292, y -1440..0). claude_test\mon.py prints the spot
   (-798,-1410); run_shots.bat sets POE2ROLLER_SHOTS_AT from it (run_shots and the shot scripts use R.SHOTS_AT) and
@@ -302,8 +322,9 @@ Owner asleep; asked for features 1,2,3,4,5,7,8,9,10,11,12,13,14,16,17,18,19,20,2
   route is worked out on those bases = card L, `R["lowil"]`), magic base with the hardest stat (card D). The value
   the lookup fills in is kept in setting g_base_auto so it is refreshed, never treated as typed.
   `_g_best_key` = cheapest of A/D/L (essence card excluded: it may accept a lower tier); picked first, marked.
-- Careful with the trade site: a diagnostic that ran ~15 searches got the IP rate-limited for several minutes.
-  The app makes at most 4 searches per Find routes.
+- Careful with the trade site: more than 30 requests in 10 minutes lock the address out (see "The trade site's hidden limit").
+  Find routes asks at most 4 questions (8 requests), and nothing twice within ten minutes. The white base's price only counts when every question it depends on was
+  answered: 500 ex at item level 82 says nothing when the level that is enough wasn't asked (it was used as the price until 25 Dec 2026).
 - Picker: base menu picks on press; the stat table now needs press+release on the same row (was a click-through).
   `_keeps` keeps Well/essence stats on a base change. Tooltips don't show when something covers their widget.
 - PC restart script (claude_test\restart_live.ps1) posts WM_CLOSE to every visible app window, dialogs first, then
@@ -327,7 +348,36 @@ Owner asleep; asked for features 1,2,3,4,5,7,8,9,10,11,12,13,14,16,17,18,19,20,2
   gloves attack speed (even weights) as the listing-bias control. After: bow ~104 Div vs 113 market. Common rares
   (rings, boots, wands) still cost far more to craft than they sell for: drops flood those markets.
 - Trade site limits seen 2026-12-19 (X-Rate-Limit-Ip): search 5/10s, 15/60s, 30/300s, 600/6h; penalties 60s, 300s,
-  1800s, 3600s. Fetch has its own tighter limits.
+  1800s, 3600s. Fetch: 12/4s, 16/12s, 50/300s, 1000/6h. There is a tighter one that no header shows: the next heading.
+
+### The trade site's hidden limit (worked out 25 Dec 2026 on the owner's PC)
+More than 30 requests in 10 minutes, searches and fetches together, counted per internet address (his browser counts, too): then every request gets 429 with only
+"Retry-After: 600", so ten minutes of nothing, in his browser as well. The X-Rate-Limit counters are at half of their limits then.
+- How it was worked out: 228 requests of one night with their times and four lockouts. Counted Cloudflare's way (the requests of this window, plus those of the window
+  before times the share of it that is still in reach) with windows of 600 s, all four lockouts are above 30 (the lowest 30.9) and everything else is at 30.03 or less.
+  Windows of 300 to 900 s were tried: nothing else fits. The windows began at about minute x9:03 that night; it can be another minute for another address.
+- How fast they come doesn't matter for this one: 14 item requests in a row within 20 seconds went through (05:44), 21 requests in 30 seconds, too (03:40).
+- The first theory of that night, "30 in 5 minutes" with a brake of 26 in 300 s, held for an hour (32 in 6 minutes, 49 in 12) and then failed: 26 requests, 8 minutes of
+  nothing, 12 more: locked out. So don't trust a limit because nothing happened for an hour: count all requests against all lockouts.
+- `poe2_trade.Brake`: at most 26 in 600 s, counted for the worst moment a window could begin. One for the whole app (`BRAKE`), whatever client a page makes. 26 at once,
+  a break of about ten minutes, then one every 23 s: 50 requests take 19 minutes, 100 take 40. tests/smoke_trade.py lets players use it for 48 made-up hours against a
+  site that counts like that; with the first numbers they get locked out.
+- `TradeClient.patience` 90 s: a price check of one item says "try again in 8 minutes". `patient(stop, room)`: a long list waits until stop() says so and leaves `room`
+  requests for a price check in between (Net worth and Build crafter 6). The sidebar shows "Trade site: waits 4 min 10 s" on every page. `book(n)`: a check that needs n
+  answers to say anything (Appraise 9) is refused at the start instead of half way.
+- `_open_url`: a search opened in his browser counts as two (`Brake.opened`), and he is asked before one that could lock him out (`risky`). By hotkey (F7 with "also open the
+  trade site") it stays closed and the note says why.
+- `trade_at` in the settings: the times of the last 20 minutes, because the site doesn't forget when the app is started again.
+- Requests are the scarce thing: `prices`, `listings` and `items` remember their answers for ten minutes (`Brake.known`, for all pages); searches for something to buy
+  (`entries`, `search`) are always asked. A price takes 2 requests, Net worth 2 for each unique (it was 4), Appraise 9, My shop 1 for each ten listings plus 2 for each comparison.
+- What wasn't asked is unknown (number check of 25 Dec 2026): not 0 sellers, not "nobody sells it", not OK, not "Not worth it". tests/smoke_limits.py and the tests of each page.
+- The same for what was asked but can't be read: listed only in a currency without a rate is "no price that can be read", never "nobody" (Appraise, My shop, Net worth, Prices, the
+  Craft planner's white bases, Custom route).
+- Appraise: when one way to finish an item doesn't pay and the other is unknown, the item is unknown (`finish_order`: unknown before "Not worth it").
+- Craft planner: `_g_base_div(R, res)` is what one base of a route costs, the price the route was worked out with (white, part-done magic, or the lower item level). The steps, the
+  shopping card and the live helper's luck card take it from there, never from the box: the box could still show the last base's price. A step with something unpriced: "at least".
+- Net worth: nothing priced is "unknown" and isn't saved as a snapshot; uniques from one or two sellers are "rough"; another league: the uniques' prices are forgotten.
+- The scanner's "best three" need up to 27 questions: the last one waits (`patient()`), it isn't refused.
 
 ### Roll weight calibration, second pass (2026-12-20)
 12 more stats measured (4 paced rounds, 52 searches, no limit hit). Method changed: compare each top tier with the next
@@ -533,3 +583,603 @@ supported endpoint, public tools must show "This product isn't affiliated with o
   (found the real log on the Ubuntu test machine).
 - Tried on Ubuntu 24.04 (Wayland): start script, both builds open (Safe shows only Safe pages). Clicking in the
   game on Linux: not tried; pyautogui / pynput need X11.
+
+## Up to 10 stats in Chaos spam and Transmute & Augment (2026-12-22, a player's report)
+
+- A player (Tromboli) with a fractured Spirit amulet wanted "roll until any of the five +3 skill stats"; both pages
+  took 3 stats. Now MAX_TARGETS (10), as in the planner. "Add all shown" in the stats window adds what a search shows.
+- "Stop at" goes up to what one item can hold (`max_need`): 3 prefixes + 3 suffixes on a rare, 1 + 1 on a magic item,
+  never two of one mod group. The five +3 skills share IncreaseSocketedGemLevel, so Stop at stays 1 (2 would use orbs
+  forever).
+
+## Roll by my own regex (2026-12-22, silverion's idea; owner's design; local until the owner says push)
+
+- Chaos spam, Transmute & Augment and the Waystone roller have a "Pick stats / My regex" switch (`RegexGoal` in
+  poe2_roller.py, one per page in `self.rxg`). The run checks the item after each orb the way the game's search box
+  would and stops on a match. `poe2_regex.py` holds the logic without a window: `Search` (split, compile, match),
+  `recognize` (which stats each part means on a base, and their odds) and `Goal` (what a run asks).
+- Owner's choices: all three rollers; the app works out the stats, odds and cost from the regex by itself; a part it
+  doesn't know makes the cost "At least ≈ N"; one shared list with the Search regex page's saved searches (entries
+  with mode "Own").
+- The cost is unknown, never a guess, when an unknown part sits in an either/or (also inside brackets), or when the item
+  already has every part the app knows. An unknown "!" part makes it "At least". Two mods that only match added up aren't
+  counted (the tooltip says so).
+- The game finds more than mod lines, so the odds go by all of it: the tags above a mod ("fi.+res" matches "Elemental,
+  Fire, Resistance"; third entry of "names" in PoE2_mod_extra.json, built by tools/shown_tags.py), the item's own lines
+  ("Physical Damage: 45-75", "Requires: Level 79, 163 Dex": `ModPool.own_lines`) and the base's implicits
+  (`ModPool.implicits`). Mods change the numbers of an own line, never take it away, so `Own.forms` tries a line with many
+  numbers: a part that matches all of them is always there ("Always there: ...", a "!" part can never match), a part
+  that matches some has no odds. A tag nobody has seen on an item yet is a doubt, said under the list.
+- An own line can be a tuple, one of several: a belt's 1 to 3 Charm Slots, the skill of a Shrine Sceptre, or ("", line)
+  for a line only some items have. A tested item says itself which one it is (`Own.others`: "only some of these items have
+  it, and this one doesn't"). The box ends a line at a number that a mod changed, so "!dex" can match a bow, but only
+  together with "reduced Attribute Requirements": `Row.implied` adds that mod to the goal, its odds and the card.
+- What the box leaves out, the app leaves out (`_searched`): the help text at the bottom of an item.
+- tests/smoke_real_items.py holds all of this against 50 real copies (tests/real_items.txt). After a patch: copy some items
+  again, add them there, and see what differs.
+- "Odds for" starts on Auto: the item types that can have all the recognized stats. One type gives the odds straight
+  away, several ask to pick one. Test on item sets the type, base, item level and slots from the item.
+- With an item read, the cost starts from that item: its own mods, its open slots and all its fractured mods. Without one
+  it starts from a random full rare. Chaos Orb kind and item level have their own boxes on the card.
+- A Chaos Orb swaps one mod for another, so an item never gets more mods than it has: a goal that needs more is impossible
+  (`Recognized._swaps`; picked stats: "TOO FEW MODS" when a run starts). A fractured essence, desecrated or Bloodforged mod
+  keeps out its group (`other_groups`); a fractured mod nobody knows makes the cost "At least".
+- A run refuses to start on an item that can't match ("CAN'T MATCH": rarity, type, item level, a fractured mod) and
+  asks once when the app only doubts it ("CHECK THE REGEX", press Start again to roll anyway). An item that matches
+  already uses nothing.
+- The regex is matched on the game's own text. Runs still need the game in English (see "A keyboard without Latin letters").
+- Python's own matcher can take years on some regexes (`(a+)+`, `.*.*.*.*.*`), and nothing stops it, not even the stop
+  key. `_repeats` spots those and `_Steady` matches them another way: slower on a normal one, never long. Checked against
+  Python's matcher on 40,000 random regexes: 0 different.
+- The luck card and the craft log go by the item the run read, not by the type chosen on the card (`_run_rx`,
+  `_rx_item`); until that item's odds are worked out they show no average.
+- On the Search regex page a saved own regex can be shown, copied and saved under a second name. Copy share code copies
+  the regex itself.
+- Waystones and tablets show the recognized mods but no odds: nobody knows their weights.
+- Tests: tests/smoke_regex.py (logic) and tests/smoke_regex_runs.py (cards, runs, saved list).
+- Tried in the game 2026-12-22 (Steam PoE2 1.0.0c, hideout, every click blocked, no orb used): Test on item, a run on an
+  item that matches already, a dry run on a rare sceptre with the owner's Chaos Orbs (the cost switched to the kind of the
+  stack), and the search box itself: docs/crafting_mechanics.md, "The stash search box". That brought the ilvl: and tier:
+  shortcuts and "(augmented)". A real run on a rare wand (`"cast speed|crit"`): 8 Chaos Orbs, stopped by itself on the hit;
+  the card said about 7, 9 in 10 within 15. On a rare sceptre `minion` used nothing (every one says "Skeletal Warrior
+  Minion") and `"minions have|level of all minion"` stopped after 7 Chaos Orbs on +1 to Level of all Minion Skills (the card
+  said about 11). Test on item with two real waystones: right.
+  Transmute & Augment on three normal life flasks (bought from Sebastian Carroway in the hideout): 3 Transmutation and 2
+  Greater Augmentation Orbs, one hit; it left out the flask whose first mod made the goal impossible. Waystone roller on a
+  normal T15: 1 Alchemy and 10 Chaos without a match (it didn't stop at +29% when 30% was asked), then a second regex that
+  matched after 5 Chaos. Not tried: tablets, a stash tab full of bases, magic waystones.
+- "Test on item", "Test read" and "Test positions" without a position now say to pick one; the mouse went to the screen's
+  corner and pyautogui's own error showed.
+
+### Bugs found on the way (all in released versions up to 0.17.1, fixed)
+
+- **Rare goals looked up to half price.** The simulation stopped a try at 30,000 orbs and counted it as a hit (T1
+  physical + T1 attack speed on a bow showed about 22,000 Chaos; it's about 49,000, or 56,000 with a fractured
+  prefix). `summarize` now divides all orbs by the hits, and shows "More than N" under 10 hits. `about` rounds to the
+  digits that many hits are good for.
+- **Search regex, gear stats:** "Adds # to # Damage" never matched at all (a literal "#"), some decimals matched too low,
+  and nothing said when a search finds another stat too (now "Also finds ...", `also_finds`) or high rolls of a lower tier
+  (47 searches; "High T3 rolls are found too"). Three tablet searches also
+  hit other mods' names. The searches are 14% shorter now. The other gear searches did work: tried in the game with 0.17.1's
+  own search text (the box also reads the short form of a line, without its roll range). The test tries every gear search
+  on rolled items (1.5 million tries): 0 missed, 0 too low.
+- **Jewels, tablets and 13 amulet/ring bases** were taken for items with 3 + 3 slots on every page: Chaos spam, Craft
+  planner, Custom route, Craft odds window, Item check ("Open: 1 prefix, 1 suffix" and What can still roll on a full
+  jewel), Stash scanner, Appraise, live helper, build import. The planner's cost for a jewel with three wanted stats was
+  about half of what it should be (same route: 110 against 210). The Waystone roller with "Exalt to fill open slots"
+  stopped on a full tablet with "Out of Exalted Orbs". Now everything asks `ModPool.slots` (a base) or `mod_slots` (a copied
+  item's own lines); the planner refuses more stats than the base holds. Tests: tests/smoke_slots.py.
+- **An essence mod on a copied item** wasn't seen as its one crafted mod, so the live helper and a plan started from that
+  item could send a player for a second essence (`item_from_analysis`).
+- **Chaos spam, wrong cost on the screen:** the stats window handed over the cost of the goal before it; a slow
+  calculation could overwrite a newer one (`_est_seq`); a goal the fractured mod makes impossible showed as "More than
+  810,000", and so did a tier the item level is too low for and a stat the base can't have (`cant_happen`); the luck card
+  and cost could go by another kind of Chaos Orb than the stack that was used (the run reads it now); the luck card could say
+  "luckier than 100%"; closing the stats window with the X after changing the item level, fractured mod or orb kept the old
+  cost (`StatPicker.close`).
+- **What the cost was for wasn't said**: picked stats counted on a fractured prefix by default (14-17% off for a normal
+  rare). The page names the item level and the fractured mod now, and a new install starts with nothing fractured.
+- **Old prices:** a cost in Divine used the prices saved last, however old, and said nothing: 7 Chaos Orbs showed as 0.4
+  Divine from 19 Chaos per Divine while the game's exchange gave 27. The costs take the newest prices the app has
+  (`_sync_prices`: also what the Prices page and price checks fetched) and say "prices 3 days old" or "old prices"
+  (`_price_note`, by the oldest price in a cost). A rate the player typed in has its own time (setting `price_times`) and
+  stays until he presses Get live prices; so has an orb the last fetch didn't have. Prices saved by an older version have
+  no time: only prices of the last day replace them.
+- **A decimal comma:** "27,5" Chaos per Divine was read as 275, so every cost was ten times too low (`AX.number`).
+- **Custom route:** a step without a price counted as free, so a route could be "Worth it" or "Cheapest" because of what
+  was missing. It says "at least" now, can't tell a profit, and ranks complete routes first.
+- **Two rune stats of one mod group** (Thrud's Might: fire and elemental modifier magnitudes) could both be asked for with
+  Stop at 2: the run used orbs forever.
+- **A fractured stat that is also picked** showed "Can't roll on this base" at Stop at 1. It counts as one of the stats now
+  and the page says so (`picked_fracture`). The settings don't know its tier, so the page says "if it is T1 or T2"; a run
+  reads the item and refuses one whose fractured mod keeps the picked tier out (`_shut_out`).
+- **An empty "Chaos per Divine" box** made typed prices (essences, bones, the base) free on the Custom route; "0,125" was read
+  as 125; a typed "40,5" was ignored.
+- **The luck card** went by a fixed chance per orb, which is wrong for an item that has a part of the goal already
+  ("luckier than 99%" was 73%). It counts the simulated runs now (`poe2_luck.run_share`), and for picked stats gives no
+  verdict on an item that had some of them.
+- **Items your character can't use:** the game puts "You cannot use this item. Its stats will be ignored" where the name
+  belongs, and the app took that for the name. A price check on such a unique looked for a unique called that way and found
+  no price; Net worth and the popups showed it as the name. `AX.plain_copy` takes the line out, in any language.
+- **Craft planner:** a white base nobody lists counted as free, and the rest was shown as the whole cost ("≈ 2.5 div" with 106
+  bases to buy). It says "At least" now, also for a currency without a price, on the cards, the bad run, the shopping list
+  and in the comparison with buying (`_g_cost`). tests/smoke_rates.py.
+- **Transmute & Augment** kept showing the old cost when the kind of orb was changed (`rx_refresh`), and shows the 9 in 10
+  number too now.
+- Saved gear searches from before the fix are made again from their choices when used (`rx_saved_text`); the saved
+  data itself isn't changed.
+- **Six pages were cut off at the bottom without a scroll bar** at the size the app opens in, until the window was resized
+  (Transmute & Augment, Craft planner, Custom route, Waystone roller, Stash scanner, Settings; seen on the PC). Cards get
+  their real height only once they are shown, and `ScrollFrame` had fixed the page's height by then. It now lets the
+  content set the height (tests/smoke_scroll.py, with a real window; the other tests can't see layout).
+- **Display scaling (Windows shows text at 125% or 150%, usual on laptops) and small screens:** the stats window opened at
+  1440 x 780 pixels whatever the scaling: the search box, the odds and the list's scroll bar were cut off, and the main
+  button said "Use the". `ui_scale(win)` tells how much larger text is; windows, list columns, row heights and the menu
+  multiply their pixels by it (nothing changes at 100%). `fit_columns` keeps a list's columns inside it: Tk never narrows a
+  column by itself. tests/smoke_window.py checks it in a real window at 100, 125 and 150% and on a 1366 wide screen.
+  Seen in pictures made here with a font of the same letter widths; not tried on a PC with scaling on.
+
+The numbers were checked by a separate reviewer with its own simulator, several times, and everything it found is fixed and
+in the list above (its last list also had: mods the item has now that no orb brings back, `only_now`; a hybrid alloy mod
+blocks its own group only; with no base chosen every kind of base is tried; 21 names that several bases share, "var" in
+PoE2_base_stats.json). One gap is left on purpose: Pick stats on Chaos spam knows one fractured mod, My regex knows all.
+
+### Looking at a page without the owner's PC
+
+- The workspace can draw the real window: `apt-get install python3-tk xvfb imagemagick`, then run a small script under
+  `xvfb-run` that makes `App()`, picks a tab and saves the screen with ImageMagick's `import`. Wait with
+  `app.after(ms, app.quit); app.mainloop()`, not `update()` in a loop: background results only arrive in `mainloop`.
+  Point `m.CONFIG_FILE` at a temp file first. The fonts are stand-ins, so check cut-off text on the PC too.
+
+## Forgemaster's Bench (2026-12-22/23, silverion's idea; in 0.19.0)
+
+- silverion asked for a 3-to-1 looper on Discord. Owner's choices: a list first, nothing happens until Start; items that
+  match the player's own search never go in; everything that takes one inventory cell; and a switch, off by default,
+  that identifies new items with a scroll, keeps what matches and feeds the rest back in until no three are left.
+- `poe2_bench.py` has no window and no clicks: `look` (one copied item), `plan` (the threes, and why the rest stays) and
+  `Run` (one step at a time, each checked by reading the game before the next click; anything unexpected raises `Stop`).
+  `_BenchHands` in poe2_roller.py lends it the app's own copy, click and stop. Page: `_build_bn_tab`, settings `bn_*`.
+- Only recipes the app knows go in. Left out on purpose: mixed ones (Pearlescent Amulet, Diamond), flasks and anything
+  bigger than a cell. Uniques start without a tick. The rules: docs/crafting_mechanics.md, "Forgemaster's Bench: 3-to-1".
+- How the threes are made: tablets share out their uses (10 at most on the new one), normal waystones go first, everything
+  else high item level with high, because the lowest of the three counts.
+- With the switch on the run finds a new item in the first free cell (down the columns). Cells the player didn't mark are
+  looked at once, so nothing of his is taken for a new item. With 25 of them that takes 8 seconds, once per run.
+- Positions come from the screen size (`poe2_calib.bench`): the window sits in the middle of what the inventory leaves
+  free. Measured at 3440x1440 only; other sizes are worked out.
+- Tests: tests/smoke_bench.py (rules, real item texts) and tests/smoke_bench_runs.py (the page and a fake bench with lag,
+  missed clicks, a closed window and a dark button).
+- Tried in the game, 22/23 Dec 2026 (Steam PoE2 1.0.0c, hideout, 3440x1440): three Tier 3 waystones (5 clicks), runes split
+  over three cells (3 + 2 + 5: three swaps, one back), three Wombgifts, three rare rings with the switch on (identified, kept
+  by the search), a rune chain with the switch on (3 Lesser, 1 regular joins 2 more, 1 Greater), the bench closed (stops,
+  nothing moved), a dry run. The first version had two things wrong: stacks join in the slots, and Wombgifts have item
+  levels. Not tried in the game: tablets, essences and liquid emotions with the page itself, Stop halfway, other screen sizes.
+- Found on the way (in released versions too): with the mouse in a screen corner pyautogui raises before anything it does,
+  also before letting go of a key, so Ctrl or Alt stayed down in Windows after that emergency stop. `let_go` fixes it for
+  every key the app holds.
+
+## One name, several tiers or stats (2026-12-23, Hoody's report; in 0.19.0)
+
+- A player picked T1 Projectile Skills (+2) on gloves with Kolr's Hunt; the run stopped at +1 and called it a match. Cause:
+  `target_hit` judged the tier by the affix name, and rune stats have one name for all tiers. In every version with rune
+  stats, up to 0.18.0. `analyze_item` had it too: Item check, the live helper, the odds window, Appraise and the Stash
+  scanner took such a mod for T1.
+- Now: with a name several stats share the item's lines tell which one it is (`AffixData.named`, filled with every tier, rune,
+  Well of Souls and Bloodmark mod by `learn`); with a name several tiers share the game's "(Tier: N)" tells, or without it the
+  rolled numbers (`Family.one_name`). A name only one stat has still counts by itself, whatever the lines say.
+- The same mistake elsewhere, fixed with it: Medved's 16 prefixes (one shared line was enough), T1 Life on belts ("Fecund" is
+  T3 flask charges too), every Well of Souls or Bloodmark pick in the Craft planner (any mod of that lord counted), text
+  without mod headers (only the first line of a two-line stat was read), and what a fractured Medved's prefix keeps out
+  (`poe2_regex._mod`: a run could start on an item that can never match, or refuse one that can; found by the numbers review).
+- The Well of Souls' own version of a stat counts for a pick when its numbers reach the lowest allowed tier. It can be better
+  than the orbs' T1, so the tier number doesn't decide there.
+- "Leech Life faster" and "... slower" are two stats in the list now (tools/build_rune_mods.py splits mods of one type and one
+  item level). Before, "faster" could only be had as T2 of "slower"; a saved "T1 or T2" of it loads as both
+  (`FAMILY_SPLITS`).
+- `template` reads "(-8--6)%" as "-#%", as on an item, and drops "— Unscalable Value".
+- Tests: tests/smoke_names.py puts every mod of the game on an item of its own (6,800) and holds it against every pick with the
+  same name or a line in common, then runs Chaos spam, Transmute & Augment and a planner route on the player's gloves. They
+  are in tests/real_items.txt too, where the tier read from every real item is compared with the game's.
+- Seen, not changed: for one stat on an item with empty slots the Craft planner fills those first. Every added mod lowers the
+  chance that a Chaos Orb swaps the right one: on the player's gloves (one mod to swap) its route costs about 4 times plain
+  Chaos Orbs. Owner's decision.
+- Not tried in the game (no such gloves here).
+
+## Keep the orb in hand (Shift) on Chaos spam (2026-12-23, Hoody's wish; in 0.19.0)
+
+- Switch "Keep the orb in hand (hold Shift)" (`keep_orb`, off), also for My regex on that page. One right-click, then Shift stays
+  down (`_hold_orb`) and every left-click uses an orb. The item is read after every orb as before, so a run never goes past a hit.
+- Shift goes up (`_drop_orb`) at the end of every run, when it is paused, before the stack is read, after an orb that changed
+  nothing (the next try starts with a fresh right-click) and when the app closes. `let_go` works in a screen corner too.
+- It is pressed again right before every click: had the player tapped Shift, the orb is gone and a plain click would pick the
+  item up. With Shift down that click does nothing.
+- What the game does is in docs/crafting_mechanics.md. With a skill or the dodge on Shift or Shift + Ctrl the switch can't work: it
+  closes the stash. **Until 0.20.0** the app always said "SKILL ON SHIFT" then. A player (23 Dec 2026) got that with nothing
+  but the two defaults on Shift; resetting his keys fixed it, and he can't say which key it was. Made to happen on the owner's PC with a
+  skill on Shift + Control and with the dodge on Shift.
+- **Now** (`poe2_keys.py`, only reads the game's settings file): `in_the_way(True)` before the run. A key in the way: the run
+  right-clicks every orb instead and logs "In the game, Dodge/Sprint is on Shift...". The player's switch stays on. An empty skill slot on
+  Shift can't be told from a full one: that player gets the slower way and the reason, too.
+- When the file doesn't tell: the item is copied once after Shift first goes down. Nothing comes: `_without_shift` lets go of Shift and
+  copies again. There it is: the run goes on with a right-click for every orb. Not there: "SHIFT IN THE WAY", nothing used.
+- An item that can't be read at all (`cant_read`): the message names a skill or the dodge on Ctrl, the first key of every copy.
+- Tried in the game, 1.0.1, 9 Chaos Orbs (claude_test\ingame_s2.py): all of these ways, and the copy key swallowed while Shift is down.
+  Not tried: a PC where the copy fails with the stash still open (only that test), a player who walks with the mouse, a Mac.
+- Tried in the game with 13 Chaos Orbs (claude_test\ingame_shift.py and ingame_keep.py): 0.87 s per orb with a right-click each
+  time, 0.70 s with Shift held (about 0.99 and 0.82 s with the app's own waits). With the finished switch: F10 and F8 while
+  Shift is down, and Shift tapped 0.03 s before a click. The item stayed in place and Shift was up afterwards.
+- Tests: tests/smoke_shift.py, tests/smoke_keys.py. Not there for the other pages (Transmute & Augment, waystones, Custom route), not
+  tried on a Mac.
+
+## A keyboard without Latin letters, a game that isn't in English (2026-12-23, Criket4sv's log)
+
+- **Bug in every version up to 0.20.0:** 22 runs, 22 times "Could not read the item", and "the program just presses Alt". pyautogui asks
+  Windows once, at the start, which key prints "c" (`VkKeyScanA`). With a Russian, Greek or Hebrew keyboard switched on at that moment the
+  answer is -1, and it pressed Alt, Ctrl and Shift instead of C. Ctrl+V, Ctrl+A and Ctrl+F of My shop and Stash tools, too. He started the
+  app with the English keyboard on: it worked.
+- Now `KY.fill_keys` gives those letters their own key number right after pyautogui is loaded (Windows only). The game goes by that number.
+- Tried in the game with a Russian keyboard loaded for the test (claude_test\ingame_s2.py, step "russian"), also switched on in the game
+  itself: the copy and a run with 1 Chaos Orb work. Without the fix nothing is copied.
+- Found on the way: a run in a game that isn't in English always ended with "Check the Item position", since `_copy_at` looks for "Rarity:".
+  My regex, too. Now the message names the language and says to choose English on the login
+  screen (`LN.item_language`, `cant_read`). The rollers still need English: a stat the word lists don't know would be rolled over.
+  The words come from Exiled Exchange 2's language files (MIT); not tried with a game in another language.
+
+## Omens in Run in game (2026-12-23; in 0.19.0)
+
+- **Bug in every version up to 0.18.0:** when a step with an omen repeats, every second orb went without its omen. The rest of a stack
+  stays on after one was used, and the right-click before the next orb switched it off. The page counted the omens all the same.
+  Nobody reported it: found when the numbers check led to a first test of omens in the game.
+- `_omen_look` reads the screen around the omen (`screen_part`, Windows' own GDI, no Pillow) and `TL.omen_on` looks for the red border.
+  `_omen_switch` clicks only when the omen isn't as it should be, and looks whether it worked. `_omens_only` runs before every orb: this
+  omen on, the route's others off. After the orb the stack is read: none gone = the run stops and says so.
+- Where the screen can't be read (Mac, an odd color setting) the app goes by its own clicks and reads the stacks of all the route's omens
+  after every orb: a wrong start is found after one orb, and the run stops. 1,400 random runs were compared with what the fake game used.
+- Known: Stop in the middle of an orb can leave the count one off. Omens that aren't in the route can't be checked (the log says so).
+- Off again: at the end of a run, when it's paused, and before a step done by hand. Not with the mouse in a screen corner, with the item
+  hanging on the mouse, or under another window: then the text says that the omen is still on.
+- Tried in the game with a magic ring (claude_test\ingame_omens.py): Regal; Stop between omen and orb; the omen on before the start; then
+  Exalted + Sinistral twice and Exalted without. 3 Exalted, 2 omens, both on prefixes, the last orb without one, as the page said.
+  Not tried: Whittling, essences, a stash tab of bases, other screen sizes, a Mac.
+- Tests: tests/smoke_omens.py, with real pictures of the border (tests/omen_borders.png).
+
+## Missed clicks and the player's own waits (2026-12-23, owner's wish; in 0.19.0)
+
+- Late answers: a roll that came 2.9 s or more after the click was taken for a missed click, and a hit could be rolled over. After a
+  miss the item is read once more right before the next orb: safe up to about 4.5 s, 3.7 s with Shift held, and the run waits twice as
+  long for a roll once that happened. "Wait for a roll to show" is a lower limit: 1500 ms are about 3 s, since copying takes time too.
+- Not counted: an orb when the item was picked up (the game missed the right-click on the stack), dry runs, items that were finished before
+  the first orb (craft log). The craft log keeps "Stop at" apart, and the luck card goes by the stats the run was for.
+- A full tablet still stops the run with "Exalt to fill open slots" on, as before. Going on with Chaos Orbs would be nicer: owner's call.
+
+- **Bug in every version up to 0.18.0:** when the game missed one left-click, the orb stayed on the mouse. The retry's right-click put
+  it back and the left-click after it picked the item up: "No item under the Item position any more". Shown in the game with the
+  app's own steps (claude_test\ingame_miss.py). Transmute & Augment and waystones went on to the next stack and did the same.
+- Now `_drop_orb` takes the orb off the mouse after a missed click and at the end of every run: a right-click on the item
+  (`_item_at`), twice, since the game can miss one of them and it does nothing without an orb. `_in_hand` says whether one can be
+  there: True after the right-click on the orb, "maybe" after the left-click until the item shows a new roll, False when nothing is at
+  the item's place any more (then no more clicks there). If a run ended between the two clicks, its message says how to put the orb
+  back. At the end of a run nothing is clicked when another window lies over the item (`game_at`, Windows only).
+- Not with a short press of Shift, as first built this morning: the owner put a skill on Shift, and one press closed his stash. Shift
+  is only pressed with the switch above, and with the mouse in a screen corner (emergency stop: no more clicks there).
+- An item that looks the same isn't always a missed click: a Chaos Orb can bring the same roll again. `_same_roll` reads the stack:
+  one less = used. So "Chaos used", the luck card, the craft log's uses and the player's maximum go by orbs really used.
+- After a miss the same stack is tried again: Chaos spam up to the stall limit, Transmute & Augment and waystones 3 times
+  (`_Stuck`). A planner route stops at once, as before: its orbs are dear, and an omen may be on.
+- Settings > Clicking and reading (`WAITS`, read by `_waits()` for every run and look): wait before each click 30 ms, after each click
+  120 to 360 ms, copy keys held 50 ms, item text 150 ms, new roll 1500 ms, and a button for the normal ones. A run starts with 120;
+  after a miss `_slower` goes halfway to the second number, then all the way. `_waits_note` logs which wait worked. Settings from
+  before get a second number of three times the first. The wait is never picked at random: Claude declined that part, because it
+  can't fix a missed click and only makes the clicks look human to the game.
+- Stop (F8) no longer reaches the game while a run is on (`_key_filter`, Windows only): the game saves a screenshot on F8 and
+  misses keys meanwhile, so the orb stayed on the mouse. Without a run F8 is the game's as usual.
+- Tried in the game, about 7 Chaos Orbs (claude_test\ingame_waits.py, ingame_drop.py, ingame_stop.py): two missed clicks in a row of
+  runs, F8 between the two clicks, F8 with Shift down. The item stayed in place, the count was right, nothing stayed on the mouse.
+- The same on the other two pages, 09:40 with the owner there (claude_test\ingame_two.py): a white ring on Transmute & Augment and two
+  waystones in the inventory grid, the first click with each orb on each item missed. 1 Transmutation, 1 Augmentation (the last one of
+  its stack) and 2 Chaos Orbs used, as the pages said. Nothing moved, nothing stayed on the mouse. A miss costs about 4 seconds.
+- With a skill on Shift (Bone Cage), 10:25 (claude_test\ingame_cancel.py found the way, ingame_fix.py tried it): a missed click on
+  Chaos spam and on a waystone, Stop right after the right-click on the orb, and the switch. 2 Chaos Orbs, as the pages said.
+  Not tried in the game: a PC that really is slow, the corner, a Mac.
+- Found on the way: the text under LIVE STATUS was cut off on small screens with larger Windows text. It follows its card now.
+- Found on the way, there since 0.10.0: the craft log's line for a Transmute & Augment run with picked stats had the item type,
+  stats and stop number of Chaos spam. `_clog_start` takes the page's own now.
+- Tests run on Windows for a release, where `game_at` and `screen_part` look at the real screen: a fake game has to replace both.
+- Test scripts for the PC: `app.clog.enabled = False` doesn't keep them out of the owner's craft log, every start switches it on again.
+  Use `app.vars["craft_log"].set(False)`. The runs in his log up to 23 Dec 09:40 are such tests (real orbs, real rolls).
+- Seen, not changed: stopped in the middle of an orb, Transmute & Augment and waystones leave that orb out of their count. Transmute &
+  Augment runs that older versions logged keep the wrong stats.
+- Tests: tests/smoke_waits.py. 17,000 random runs with missed and late clicks, same rolls, stops, small stacks and a skill on Shift
+  were compared with what the fake game used (not in the repo).
+
+## Safe's own helper, and "Is it safe?" (2026-12-23, owner picked 1, 2, 3 for Safe and 5 for both; in 0.20.0)
+
+- Why: a player lost 50+ Divine to a wrong omen click and a step in the wrong order (Reddit 1u7y0od, search preview); hard-to-read text and
+  sore hands are common complaints; GGG's own docs are wary of downloaded tools. Left out on purpose: blocking the click after a hit (a
+  forum answer, thread 4019179, says that gets you banned; from a player, not GGG).
+- `poe2_voice.py` (no GUI): `item_words` (what changed since the last copy, what comes next), `orb_words` (is the copied orb or omen the
+  one for this step), `light_text` (stash search by the mods' own names: `"r .(virile|of magma). \("`), `Voice` (Windows' SAPI through
+  ctypes, `say` on a Mac: newest sentence cuts off the last).
+- Hearing the key: `_key_filter` -> `_hear_copy` -> `_read_copy`. Only in Safe, on Windows, with the live helper open, PoE2 in front, and
+  only the player's own key (a press sent by another program is ignored). It waits for Windows' clipboard counter and reads once:
+  nothing copied, nothing read. That is GGG's rule: one read per manual key press. F6 still works; right after a copy it doesn't talk twice.
+- An omen's copied text is the same on or off, so the app can only ask "Is your omen on?".
+- Another item than the last one (many bases side by side) is seen by what no single orb can do (`another_item`), and starts fresh.
+- `poe2_trust.py`: SITES is the whole list of websites; `watch()` notes every request through urllib's opener, and a site that isn't on the
+  list shows up red. tests/smoke_trust.py fails when the code has a new address. **A new website goes into SITES** (and needs the owner's
+  yes). Full says that it clicks and shows no count (owner's pick). "Check my copy": the exe by its .sha256, the script
+  version file by file against the release's zip.
+- Tried on the owner's PC, 23 Dec 2026 (claude_test\\ears_pc.py, game 1.0.1): the voice starts in 6 ms (169 ms the first time), Ctrl+Alt+C
+  on a ring and on orbs is heard, read once and answered in about 0.1 s, nothing under the mouse reads nothing; the stash light follows
+  the rolls. The test pressed the keys itself with the "sent by a program" check off. Not tried: a real finger on the keys, the
+  finished "Copy search text" text in the game (each part of it is: names, bracketed choices, `\(`, see docs/crafting_mechanics.md), other
+  languages, a Mac.
+- Tests: tests/smoke_ears.py (every stat of every item type against every other mod), tests/smoke_trust.py (both editions).
+- Known, not changed: the luck card doesn't count the price of Hinekora's Lock.
+
+## Pictures of the app, and two layout flaws they showed (2026-12-23)
+
+- `SCREENSHOTS.md` with `docs/screenshots/` (4 Safe, 4 Full, 1300x940, example items and prices): the address to give players. Taken without
+  a PC from the real app with a simulated game; nothing in them is the owner's.
+- Stash scanner: the list's scroll bar lay over "Open in Item check" and "Price check" (both in row 3). Home: the banner's lines lay over each
+  other when Windows shows text at 125% or more. Both fixed after 0.20.1, tested in tests/smoke_window.py. Not released yet.
+
+## Linux and Mac, Safe edition only (2026-12-23, owner: "I don't want steam deck. Just do Linux and Mac."; local until the owner says push)
+
+- **What differs is in `poe2_desktop.py`** (folders, clipboard, keys held, window in front, wheel, fonts, signs, certificates) and `poe2_ears.py`
+  (hears the player's own Ctrl+Alt+C). Windows keeps its old code. Voice: `_LinuxSpeech` in poe2_voice (spd-say, then espeak-ng). Alerts:
+  `linux_sound`, `linux_note` in poe2_alerts. There is no Full version for them: the updater never offers another edition's file.
+- **Clipboard on Linux** without xclip (most computers don't have it): own reader and writer over the screen's connection (python-xlib, which
+  pynput needs anyway). XFixes counts each new owner, so the same item copied again counts too. Reading only after a press.
+- **Ears** look at C, Ctrl and Alt 50 times a second, only with the live helper open. The count is taken *before* the press: the game can be
+  quicker than the look. C is found by what the keyboard types; without a Latin C the key in its place (54).
+- **Which window**: Steam's class `steam_app_2694490`, or the exact title (a browser's "Path of Exile 2 trade" doesn't count).
+- **Folders**: Steam's libraries from libraryfolders.vdf (other drives), Flatpak and Snap; the game's settings under compatdata/2694490.
+- **Fonts**: Selawik (Microsoft's free font, as wide as Segoe UI) and DejaVu in `fonts/`, by a font list of the app's own. Our names have to come before
+  the include of the system's list, or its rules win. No colour emoji (older Tk crashes). Four signs aren't in them: `DK.sign`.
+- **Packed file**: `tools/build_safe.py` (Linux: one file; Mac: an app in a zip). The build puts LD_LIBRARY_PATH back for programs it starts and looks
+  for the web certificates where other systems keep them (without that nothing online would load on Fedora or a Mac).
+- **Tests**: `tests/smoke_desktop.py`; with Xvfb and python-xlib also on a real screen with a stand-in for the game. Seen here: the packed Linux
+  file starts in 1.2 s, finds the log, shows a buyer, hears a copy, says the wrong orb, updates its own running file, 150% text.
+- **NOT tried**: the real game on Linux (Wine/Proton), Wayland, a real Mac (all Mac code is written blind: where the log is, which keys copy an item,
+  whether the key question works without a permission), how it sounds. The helper can be hidden behind a full-screen game: the voice still helps.
+- **Entirely separate from Windows** (owner, 23 Dec 2026: "no way a windows user can accidentally download the Linux or Mac versions"): the downloads
+  get a GitHub project of their own, `UP.OTHER_REPO` (Tooshort14/RollsOfExile-Linux-Mac; the owner has to create it). Never a Linux or Mac file, not
+  even a test one, in a release of the main project. `UP.home()` says where a copy looks; build-exe.yml runs only in the main project.
+- `.github/workflows/linux-mac-test.yml` runs only for the branch linux-mac-test: builds both, tries them on GitHub's machines and puts pictures and
+  test output in `test-results` on that branch. No download. Text for testers: `docs/linux-mac-release.md`.
+- **Out for testers since 23 Dec 2026, 23:20 PST:** 0.20.1.1, Linux only, in the project for Linux and Mac (github.com/Tooshort14/RollsOfExile-Linux-Mac). How it's
+  filled: `tools/export_linux_mac.py VERSION FOLDER` into a clone of it, commit, push to main; its own recipe builds, starts and publishes the files. The
+  first one was exported without the Mac line in the recipe and with "The Mac file isn't here yet" on the page.
+- **On hold (owner, 24 Dec 2026: "drop all linux and mac testing for now").** No more test runs, no asking for testers, until he says so. 0.20.1.1 for
+  Linux stays where it is. What was left to do, for later:
+- **Mac: not built yet.** GitHub had no free Mac (capacity, that evening): a job gives up after 15 minutes and shows as cancelled. Look at
+  `test-results/results-mac15` on the branch linux-mac-test first (picture, mac_probe answers), then export the next version with both.
+
+## Damage and survivability check (24 Dec 2026, owner: "I want to add that to ours someway"; local until the owner says push)
+
+- What an item, or one line on it, does to the player's own build: Path of Building 2's engine itself (MIT, v0.27.0), not our own maths. It is packed as
+  `data/pob_engine.zip` (tools/build_engine.py NEW_FOLDER OLD_FOLDER) and runs in LuaJIT (`lupa.luajit21`) in a process of its own: `poe2_engine.serve`
+  answers JSON lines, `Engine` starts and stops it (5 minutes without a question). About 3 s to start, 15 ms an item, 400 MB while it runs.
+- 0.27 moved the campaign's rewards from Config to the tree, so older codes lose them: `carry_over` adds them back, and the numbers saved in the code
+  itself say which way is right. Checked with three players' builds: 0.26 gave all 345 saved numbers exactly.
+- Screens: Build page ("What a new item does to your build", "Your gear, line by line" with "What to look for"), Item check and the F6 popup.
+- lupa is optional: the launchers install it once, never blocking the start. An updater up to 0.20.1 leaves `data/*.zip` out, so the Build page has
+  "Get the missing file" (`_en_fetch`). `tools/try_engine.py PROGRAM` asks a packed program. It also checks that the program ends by itself and takes its folder with it
+  (24 Dec 2026): a packed app unpacks 42 MB into the temporary files at every start and only removes them when it isn't killed, so `Engine._stop` closes its
+  input and gives it 15 s (`PATIENCE`). When the window closes first, the engine ends quietly (`Gone`): an error nobody caught shows a window in a packed app.
+- Tests: tests/smoke_engine.py (more checks with lupa; a real window under Xvfb), tests/window_engine.py, tests/builds/.
+- **Not tried:** a packed Windows exe, a Mac.
+
+## 3-to-1 that pays, stash sweep, best to craft on, upgrade paths (24 Dec 2026, owner: "Do it all except hinekora lock"; local)
+
+- **Prices page, "3-to-1 that pays today"**: `BN.pays(prices, volumes)`. A recipe without both prices is left out. A random result counts as the plain
+  average of all that have a price (at least 3; the game doesn't say the chances) and shows how many of them lose. "little traded": under 5 Divine
+  on poe.ninja (`volumePrimaryValue`, when the site sends it; not seen with real data yet). "best one hardly sells" (`Pay.thin`): the average beats
+  the three only because of results that hardly sell; the card says so when the site didn't send how much is traded.
+- **Stash sweep** (Safe's page in place of the Stash scanner): `_build_sw_tab`, `_sw_read`. It hears the same key as the live helper, one read per press; F6
+  works too. The answer is a tag at the mouse and "Keeper." out loud. `TL.keeper_searches` splits the search when it's longer than the box holds.
+- **Best to craft on** (both editions): Appraise's instant lists pick (`TL.craft_picks`); the button appraises the best 3 one after the other (up to 5
+  searches each, only on a click; stops when the site is busy). The line shows the best finish (`AP.finish_order`, on the Appraise page, too), or why it isn't known.
+- **What your own item is worth** counts in the verdict (you could sell it instead) and is shown apart: "Your item as it is", "Crafting on top of it", "Your
+  item and the crafting". `AP.verdict(own=True)` words it that way.
+- **Upgrade paths**: `PC.upgrade_map` (same base, rare, not corrupted, at least half its stats stay; one item becomes one other; latest stage first),
+  `PC.upgrade_cost` (the item itself is paid in its own stage; when it goes wrong another one is needed). "Starting here" shows the total without the
+  earlier items.
+  - The start is 240 earlier items, each stat at its lowest planned tier, with none to every other slot full of random mods (`GD.as_made`). On a cap
+    with three stats the extra work came to 18 Divine Orbs that way, 17 from the items its craft really made, 14 from a clean one, 23 from full ones.
+  - Another one costs `_pb_worth`: from nothing, even when the earlier item was itself only kept or crafted on. Unknown stays unknown.
+  - The earlier item is planned, priced and named at the item level the latest one needs (`_pb_targets`, "later").
+  - A planner search is stored as the build item's price only when it began from a white base (`R["own"]`) with exactly that item's stats and level
+    (`_pb_planned`, `R["plan"]`). With a later item in the chain the planner never offers bases below its level, however cheap.
+  - `PC.COUNTING` is part of every saved price: change it when prices are worked out another way, and old ones are asked for again.
+- **Route search** (older problem, found in this review): from a rare, routes that differ only in their magic-item orbs are the same route, and three
+  copies took the three places of round 1. `GD._different` leaves copies out: an example at 40 Divine Orbs a base went from 87 to 60.
+- Tests: smoke_bench, smoke_sweep, smoke_upgrade. **Not tried in the game.**
+
+## The game in other languages (24 Dec 2026; local)
+
+- **Bug up to 0.20.1:** with "Game language" set, a run would have rolled over a hit: the old lists couldn't read a number with its range ("+130(120-139)"),
+  and that is what Ctrl+Alt+C copies. Without the setting it stopped with "choose English".
+- Now nothing has to be set and no website is asked: `data/PoE2_game_words.json` (1.6 MB, from Exiled Exchange 2's files, MIT; `tools/build_lang.py FOLDER`, do
+  it again after a patch that adds stats or items) has every stat line, item name and label for all nine other languages. `poe2_lang.Words.read` gives the item in
+  English and the lines it doesn't know; `AX.english_names` finds each mod's English name by the ranges on its lines.
+- A run for picked stats stops at an unknown line (`App._known`): it could be the stat. My regex goes by the game's own words, so it works anyway.
+- Of 311 gear stats 0 to 2 per language aren't in the lists. Seven waystone lines aren't in any ("15% more Effectiveness"): pick My regex there. Some languages
+  have one name for two bases (22 in Spanish): the item type is read, the base is asked once.
+- Tests: tests/smoke_lang.py writes 28 real items and every gear stat in each language and reads them back; a whole run in a "German game".
+  **Not tried with a real game in another language** (the lists' own program does the same with real ones).
+- Still English only: the stash search texts for stats (live helper's light, Search regex page).
+
+## Larger Windows text (24 Dec 2026; local)
+
+- Texts wrapped at a width meant for 100%. `grown(n)` widens them with the letters, but only as far as the window grew (`grow_with`): on a small screen wider
+  texts pushed the boxes beside them out of sight. Checked at 100, 125 and 150% on three screen sizes (tests/smoke_window.py; on Linux with the app's fonts).
+
+## Fast mode for Chaos spam (24 Dec 2026, owner's idea "can the app spam the chaos super fast?"; "Once this is working and implemented please push")
+
+- **How:** `poe2_fast.py` (no GUI) and `_fast_ready`, `_fast_box`, `_fast_orbs`, `_fast_true`, `_type_search` in the app. The app types a search for the picked
+  stats (by the mods' own names, `stat_search`; My regex goes in as it is), holds the orb with Shift, clicks, and looks at two parts of the screen: the gold line
+  around the item (does it match?) and the item's box (is the new roll there?). It copies the item only when the line lights up, every 25 orbs
+  (`FM.EVERY`), and when anything isn't clear.
+- **It finds everything by itself:** a search for a mod the item has now, one for nonsense: what changed is the line. Mouse on and off the item: what changed is
+  its box; parts that move by themselves are left out. No setting, any resolution. Not found: the log says why and the run goes on the normal way.
+- **Measured in the game** (owner's PC, 3440 x 1440, 58 Chaos Orbs): 0.13 s an orb with the real app (5 in 0.65 s) against 1.05 s with a right-click each time and
+  the app's own waits. The new roll shows 55 to 121 ms after the click. In 20 checked orbs line and copy agreed 20 times. A run stopped by itself on "+3 to Level
+  of all Minion Skills" after 7 orbs (0.93 s; my measuring script, same method). Small cell in a normal tab, 2 x 3 cell and the Currency tab's slot: line and
+  box found. An item in the inventory: refused, nothing used.
+- **Traps found there:** while an orb is in hand the edge of an item pulses (red 83 to 153 of 255; the light is 200 and more), so the limit has to be close to
+  the light. With the orb in hand the item's box is in another place, and the equipped item's box shows beside it. A new roll makes the box vanish for one frame.
+- **Never a click before the new roll is on the screen:** then an orb could go on an item that hit. After 1.5 s without one the normal reading takes over.
+- A search can light up for items that aren't done (two stats of three): those are read and go on. The other way round must not happen: tests/smoke_fast.py
+  checks every stat and tier of every item type against the search engine.
+- **Skill slot on Shift:** the game's file tells the key, not whether the slot is empty. New switch "My skill slot on Shift is empty" (`shift_empty`), shown only
+  to players who have one there. The owner took Bone Cage off his Shift slot for this.
+- Craft log: orbs that weren't read count as used (`clog.unread`), but not as rolls: only the hits are read, and the odds seen would come out too good.
+- Off by default, with "Higher ban risk" under it. Full only, Windows only.
+- **Speed slider** (0.22.0, owner's idea, 24 Dec 2026: "whoever wants to run at whatever speed"; a hunch, no player's report): `fast_speed` 1 to 6 orbs a second at
+  most, 7 = no limit; starts at 3 for everyone. `_pace` waits before every click that uses an orb, also when Fast mode gives up and the run goes on the normal way,
+  and after a wait it looks at the item again. A fixed gap, no random parts. The owner didn't want the app to slow down by itself when the game lags ("just the
+  slider"), nor a slider for the normal mode. Where the game's "performing too many actions too fast" starts isn't known.
+- **The finished app in the game** (0.22.0, 24 Dec 2026, owner's PC, 47 Chaos Orbs): speed 3 stopped on a hit after 4; no limit, 28 orbs: .099 to .15 s apart, the
+  item read after 25, no kick, stopped at the limit of 28; speed 6, 12 orbs: .183 to .184 s apart (the look at the item takes two pictures); no limit with My
+  regex: the second orb, a fast one, lit the item up and the run stopped. The stack had exactly 47 less.
+- Not tried in the game: runs of hundreds of orbs, other resolutions, HDR, full screen without borders off, a slow server.
+- **Ctrl+Alt+C can be taken** (found in that test): Claude's desktop app had it as a system-wide shortcut, so the game never got it and no item could be read. Ctrl+C
+  gives the same text, also with Shift down. `KY.copy_taken` asks Windows (RegisterHotKey, nothing is pressed); `_plain` then copies with Ctrl+C and says so once;
+  when Windows doesn't know (a program with a keyboard hook), the second try of a copy uses the other keys and it's remembered. Safe: the helper hears Ctrl+C too
+  when the other one is taken. A scan of many cells: see "Full cells that look empty" below.
+
+## Full cells that look empty (25 Dec 2026, a player's report; in 0.23.0)
+The Forgemaster's Bench found no items in a full inventory. What it was on his PC isn't known (asked for on Discord); three causes were found in the code and fixed for every
+run over many cells (Bench, Stash scanner, Waystone roller, Transmute & Augment):
+- **Nothing brought the game to the front.** Reading never clicks, so a player who pressed the button and then only waited had the app in front, and the copy keys went there.
+  `_game_first` does it now before every run and every "test read" (Windows; a minimised game is restored, a maximised one stays; a folder window with the game's name isn't it).
+- **One short try for each cell.** When something had Ctrl+Alt+C for itself without Windows knowing, or the game was slow, all of them looked empty. Now the first ten empty
+  cells (`DOUBT`) of a run that hasn't read anything yet get a longer look with the other keys. Then it checks which of the two it was: Ctrl+C from then on, or a longer wait
+  for every cell (`cfg["late"]`, also in the swapping run after it).
+- **The text only said "look empty".** Now also: the game in front, a skill of his on Ctrl, a language without word list, and in the log a game started as administrator.
+Tests: smoke_bench_runs, smoke_route, and tests/window_bench.py with a real mouse, keys and clipboard on GitHub's Windows machine, where a second program plays the game.
+Not tried in the game.
+
+## Words from other players (24 Dec 2026, 0.21.1)
+Whispers, seller names and item titles come from strangers. They are data, never part of a program: `poe2_alerts.ps_text` hands them to PowerShell as base64
+(it also ends a text at curly quotes, so doubling ' wasn't enough: 0.10.0 to 0.21.0), `mac_note` gives them to osascript as arguments, and Discord messages go
+out with `allowed_mentions` empty. `tests/smoke_v010.py` checks it, with the real PowerShell when it runs on Windows (the release build does).
+
+## Upgrades page (24-25 Dec 2026, owner's idea; in 0.23.0)
+
+Owner: load the guide's PoB and the player's own character, say what to upgrade and which stats to go for, never lose a stat the build has to have (his
+example: a ring's 6 Strength), use the same information for trade searches, and let the player price the craft of the suggested item.
+
+His answers (one card at a time):
+1. Goal: the best next step for the player's own character, with the guide as the end goal. Not a copy of the guide's item.
+2. Own gear: the build file Path of Building 2 saves after an import (the app reads it and notices a new save); a pasted code works too. GGG takes no new apps, so
+   ours can't log in, and Path of Building's own import must not be started by us (its issue #2928).
+3. Needed stats: found by the app, always asked for in suggestions and searches; a clearly better item without them is shown below with the fix. The player can
+   lock more stats or take some off.
+4. Trade: only on a click. About 20 fitting items are tried on the build and ranked. This is his OK for these searches (he was told "about 3 requests"; it's 3 to 9).
+5. On top: a budget plan (second update, not built yet) and the progress to the guide. Gems and passives: idea list.
+6. After seeing the design: "an option that a person would be able to need over resistances", like 90% in PoE1: the boxes behind "Set your own goals".
+
+How it works: `poe2_upgrades.py` is the logic, `_up_*` in poe2_roller.py the page, `poe2_engine.py` answers slots, bases, rolls, try, switch, raise, gear, look, parts and without.
+- Two builds. `own_split`: the player's character is `own_code` (from `own_file`, read again whenever it is saved, or pasted); the guide stays `build_code` (My build on
+  the planner). The Build page, Item check and F6 then go by his character. `own_got`: what he put on with "I got it" ([place, text]), put on after the engine has settled
+  the campaign's rewards, forgotten when the file is saved again.
+- "Same fight as the guide": his build gets the guide's settings (a fresh import has none), his own campaign rewards stay.
+- Order: his build, the names of his skills, the guide once (`Engine.look`, for the skill he picked), the places, and every skill's damage for the list last (4 s of the
+  first 22; now 13 s here for the Titan example, 4 s after a change).
+- What an item has to bring = the numbers with a bare base against what the build needs (Str/Dex/Int against Req..., the resistances' total against the build's own maximum
+  and that maximum as it is now, Spirit, movement speed on boots, his goals). Short already: only what the old item gave. A stat that kind of item can't have (`cant`):
+  from attribute passives if there are some to spare (`fix`), otherwise the place goes to the end of the list in orange.
+- What the item's own line has to say for that (`counting`, `on_item`): a point on an item can count twice (Kalandra's Touch copies the other ring: all three real builds
+  tried here wear one), more with increased attributes, and on a Smith of Kitava fire resistance counts half for cold and lightning (Coal Stoker) and its maximum in full
+  (Forged in Flame). The engine says how much, then one line after the other goes on a bare item and only what is still missing takes another one.
+- The lines for it (`cover`): each at the lowest tier whose every roll is enough; a line he keeps at the tier it has; one line for all elements (attributes, maximums) when
+  they don't all fit, with the rest on top (`_ways`). A line that is kept and needed goes on once (`brings`).
+- A new amulet gets the old one's anointed passive (that costs him extra, the page says so), never what a Vaal Orb put on the old one: Path of Building copies both.
+- What to go for: a good rare, not a perfect one (GOOD_TIER 3, GOOD_MODS 5, middle rolls). A goal he hasn't reached counts like 25% more damage or survivability (GOAL).
+  The base: the guide's if he can wear it, else the best one by the engine for weapons and plain jewellery (never for wands, staves, sceptres: their base gives a skill).
+- Trade without a login: the site refuses every weighted sum ("Query is too complex. ... Logging in will increase this limit."), even with one stat (path-of-assistant,
+  pull request 43, measured 22 Dec 2026; the same in poe2brain's source; Exiled Exchange 2's help page says totals count a lot, too). So `search()` asks for so many
+  of the best stats (a "count" group) and the needs; the engine decides which item is best. The weighted sum (`best_first()`) is the link "Open the whole list": in
+  the browser, logged in.
+- `offers()`, 3 requests for most places (one search, twice ten items): four of the good stats first, five when there are more than 300 of those, three, two, one when
+  there are under ten. From the real site, 25 Dec 2026, nine places of the Titan example, up to 5 Divine: 13 to 107 items with four, 0 with five every time, and of the
+  hundred items tried, the best twelve of each place always had four, never three (it used to fill up with those: 5 to 7 requests). More than 20: the ten cheapest
+  and the ten dearest it got: the best body armour, boots and second ring were among the dear ones, "most for its price" among the cheap ones.
+- Fewer than 20 with all needs: one more search without the needs that attribute passives can give (2 requests).
+- Places wait in line (`up_line`); a change of the build or a wish drops the line. Nothing fits: the best three with what each would cost him.
+- "not all counted": lines of an item, its base's included, that Path of Building can't calculate, and the ones he would lose ("Breaks 249 Armour on Hit"). Charm slots and a
+  skill that the old item grants are taken away without a number showing it, too (`taken` in the engine): "You'd lose: 1 of your 2 charm slots." under the item.
+- The sentence above the items has to be true for every way a search can end: "that fit" because the search asks for his needs, "of the 109" only from the first search, the ones
+  from the search without an attribute apart, "The trade site got busy on the way" when a request was refused (`offers`' "cut"), and "doesn't know its base yet" when there are
+  items the engine can't read.
+- Craft price: all five stats at a good tier on one item cost 1,000 Divine and more in the planner and take it 2 to 3 minutes. So: everything it has to keep and any 1, 2 ...
+  of the stats to go for, starting with the fewest that bring 40% of the gain (`easiest`), on the highest item level he can use (cheaper than the lowest one that fits:
+  the ring 7.7 instead of 27 Divine).
+
+- Prices: a click on Find it on trade or Price the craft fetches poe.ninja's when the saved ones are more than an hour old (`_up_prices`, like a price check). It doesn't
+  answer: the saved ones, with their age beside the result, or the league they are from (`prices_league`, on every page with costs); none at all: no search and no price.
+
+The arrow: which stats do it (25 Dec 2026, owner's idea: "a drop down arrow opening that shows what stats are being changed to better help users understand what stats being changed
+got the increase or decrease"). His choices: every stat with what it brings and his numbers before and after; in all four places (items for sale, What to upgrade next, Build page and
+Item check, one line with the three biggest in the small window in the game); Keep it beside what goes; the design as drawn, all arrows closed at first.
+- `poe2_why.py` decides what to ask and makes the list, the engine answers `parts` (both items line by line, the numbers now and with the new one) and `without` (the numbers without
+  some lines, or with others). A new stat = the new item minus the same without it. A changed one = minus the same with the old amount. One that goes = his own item without it, against today.
+  The base = minus the new item's stats on the old base. Each on its own, so they don't add up exactly: the page says so. Under 0.05% is "–", a line the engine can't count "not
+  counted". Two lines of one stat (the base's own and a mod) are one. A resistance that is full anyway says "(you have enough)".
+- The same texts and dressing (his runes, quality, anointed passive) as the numbers in the row, so the total is the same: tested for every place. Passives that are switched for an item
+  (`fix`) are a line of their own (`with_passives`).
+- About 0.3 s an item, asked when the arrow is opened, remembered until another build is loaded (`why_got`); what is open stays open when the page is worked out again (`why_open`).
+- Keep it = the line is kept (as with a click on the line of his item), then the place is looked for again with it (`up_after`): 3 to 5 questions to the trade site, the click is his OK.
+  Only beside what goes or gets less, on a line of his own item, not when a unique is shown. What was found before stays on the page meanwhile (`was`), and so do the places
+  (`up_was`): everything used to vanish for five seconds with every click on a line.
+- Found on the way: a two-handed weapon he "got" was counted together with what was still in the other hand (+25% instead of +4% in the test's example). Path of Building leaves the other
+  hand out while an item is only tried, not in a build that has both; now the engine empties it (`gone_with`), and every page says what has to go.
+- Found on the way, too: a place looked for again while its old search was still ending got lost.
+- The check of the numbers (another recalculation: Path of Building's own line objects moved by hand, about 3,000 made-up and 1,900 real items) found, all fixed: a rune's or soul
+  core's line came back from the rune's name when it was taken off (so `without` moves the lines themselves now and never reads the item again); a sceptre emptied the other hand
+  (Path of Building's table of one-handed weapons has none: while a sceptre is only tried it even drops the shield itself, so the engine adds one to `weaponTypeInfo`); Keep it on
+  armour and weapons asked the site for the character's stat instead of the item's own "(Local)" one (`_need_groups`); a line kept and let go at once was still looked for; "Open in
+  Craft planner" with the stats from before; "(you have enough)" against his own goals; lines of a unique's other versions. Afterwards: 1,204 made-up items with runes and 705
+  real ones without a wrong number.
+- Older ones it came across, fixed, too: a skill of the second weapon set couldn't be picked with a guide loaded (its list of skills is empty after a second load until it is looked
+  at); a two-handed weapon in the second set; a bow's quiver counted with a one-handed weapon (`tried` takes out what has to go, `gone_with` asks Path of Building's window rule).
+
+Texts that were cut off (25 Dec 2026, seen in a picture just before the release): the notes and marks of an item for sale had a fixed width, and a price like "100 ex (≈ 0.5 div)"
+leaves less than that. `ItemCell` goes by the column's real width. tests/window_upgrades.py now looks for cut-off texts itself (`cut`), in a window 1300 and 1240 wide.
+
+**Windows without the owner's PC** (25 Dec 2026, his wish): push to the branch `windows-test` and GitHub's own Windows machines open the Build and
+Upgrades pages in real windows with Windows text at 100, 125 and 150% and run every test (.github/workflows/windows-test.yml). Pictures are "artifacts" of the run, `gh api` gets them.
+The same pictures are in the job's log as text (base64), for a workspace that can't reach the download. Nothing is published. In the tests real windows open on Windows only
+where WINDOW_TESTS is set (tests/own_screen.py), as in the release build. It can't reach the game or the trade site; tests/window_bench.py has a stand-in for the game's window.
+Trap: Tk drops a click on a widget that was only just made, without a word (`own_screen.click` waits until it's on the screen).
+**A page that jumped up and down without end** (found there on 25 Dec 2026, before the release): with Windows text at 125% and the window's own size the Upgrades page never came to rest
+when only a guide was loaded. A text that wrapped at its own width needed one pixel more, asked for it, got the odd pixel of the two columns, fitted on one line, asked for less, lost it
+again, and so on. `wraps_in(label)` is the way to do it: such a label asks for no room of its own (width=1). `own_screen.restless` tries 160 widths one by one in tests/window_upgrades.py,
+because the width at which it happens depends on the letters. The other pages wrap with `_fit_wrap`, which stops at the second flip.
+Found with it on the first day: the letter for the little arrow is tiny on Windows (`triangle` draws it), and with text at 125% the menu's last page was cut off (`SideNav` measures now).
+
+Which builds gain from more than 75% (24 Dec 2026, from the data of Path of Building 0.27.0 and the app's mod data): Smith of Kitava (Forged in Flame: modifiers to maximum fire
+resistance also count for cold and lightning) and Acolyte of Chayula (+10% to maximum chaos resistance); anybody with a shield, jewels or the passives in
+docs/crafting_mechanics.md. Some to spare on top: Skin of the Loyal (more armour, evasion and energy shield for uncapped resistances), curses and waystones that lower them.
+
+Found and fixed on the way:
+- `poe2_engine.warnings` asked for FireResistMax, which Path of Building doesn't give, so it always counted from 75%. Missing<...>Resist is the right number.
+- A skill of the second weapon set: 0.27 has sets 1 to 3 (`weaponSet`, places "Weapon 1 Swap" and "Weapon 1 Set 3"), the app looked for the old name. 0.22.0 says "no change"
+  for every weapon then.
+- The number check of 25 Dec 2026 (twice) found, before anybody had the page: a line both needed and kept counted twice; "none as good for sale" although only the 20
+  cheapest were tried; a white base without a price counted as free in the unlucky cost; old prices, those of another league and the rates the app comes with used without a
+  word; the maximum above 75% that a shield gives not kept; 42 to 45% of a resistance, or three resistances on one ring, called impossible. All fixed and in the tests.
+  Afterwards 1,000 random places (Smith, Kalandra's Touch, increased attributes): what the page asks for was always enough and never a point too much.
+- The one after that: a stat he needs or keeps wasn't looked for any more, though more of it still helps ("he keeps 40 life": rings with 119 came last). Now it counts as a good one
+  when its good tier is above what every item there has to have. "As good for sale" looks at every ring that a few passives would make fit, not only the best two.
+- A third one the same night found: only two of three losses shown; "As good for sale: from" the dear end of a list (now "the cheapest of the 20 tried"); a cut run that read
+  like a whole one; "Fix: switch passives" beside a kept line that was missing, too; a unique he can't wear yet; his own runes counting for a line he keeps.
+- A campaign reward of two lines lost the second one (`carry_over`; XML readers turn a line break in an attribute into a space: `tree()`).
+
+Tried on the owner's PC on 25 Dec 2026 (Windows 11, Python 3.14, a copy of its own): the launcher fetches lupa by itself, nine places in 6 s with the same numbers as here, 126
+real items read (armour, speed, crit and damage equal the site's own numbers on every one), the file dialog, a new save noticed within seconds, the "Open" link finds the
+item at its seller, the craft with real white bases (ring 26 s, belt 130 s: it shows how far it is). Not tried: a character really imported from the game (needs his login),
+the "Open the whole list" link (needs a login on the trade site), 125% and 150% on Windows.

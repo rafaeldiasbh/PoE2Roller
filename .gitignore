@@ -11,6 +11,7 @@ poe2_roller_config.json
 poe2_roller_history.json
 poe2_roller_debug.log
 poe2_roller_crash.log
+errors.log
 
 # made by make_offline_bundle.bat
 wheels/
@@ -36,3 +37,6 @@ networth.csv
 
 # game files fetched by tools/rebuild_data.py
 game_data/
+
+# never on GitHub
+claude/private/

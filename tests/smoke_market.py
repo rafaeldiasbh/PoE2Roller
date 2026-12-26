@@ -38,6 +38,8 @@ IDX = TR.StatIndex(TR.parse_stats({"result": [{"id": "explicit", "entries": [
     {"id": "explicit.stat_cold", "text": "+#% to Cold Resistance", "type": "explicit"},
     {"id": "explicit.stat_life", "text": "+# to maximum Life", "type": "explicit"},
     {"id": "explicit.stat_ms", "text": "#% increased Movement Speed", "type": "explicit"},
+    {"id": "explicit.stat_as", "text": "#% increased Attack Speed", "type": "explicit"},
+    {"id": "explicit.stat_as_own", "text": "#% increased Attack Speed (Local)", "type": "explicit"},
     {"id": "explicit.stat_dex", "text": "+# to Dexterity", "type": "explicit"}]}]}))
 class Fake:
     def __init__(self, answers): self.answers, self.queries = list(answers), []
@@ -53,6 +55,11 @@ f = Fake([20])
 e = MK.estimate_rare(RARE2, IDX, f, "L", conv)
 check(e["need"] == 2 and e["confidence"] == "good" and len(f.queries) == 1, "exact match is enough")
 check(MK.estimate_rare("Rarity: Rare\r\nX\r\nY\r\n", IDX, Fake([]), "L", conv).get("error"), "no stats -> error")
+twin = {"query": {"stats": [{"type": "and", "filters": [{"id": "a"}, {"id": "b"}]}, {"type": "count", "value": {"min": 1}, "filters": [{"id": "crit1"}, {"id": "crit2"}]}]}}
+check(MK.relaxed(twin, 2)["query"]["stats"] == [{"type": "count", "value": {"min": 2}, "filters": [{"id": x} for x in ("a", "b", "crit1", "crit2")]}], ("a stat the site has twice: either of the two", MK.relaxed(twin, 2)))
+for cls, sid in (("Bows", "explicit.stat_as_own"), ("Gloves", "explicit.stat_as")):                   # a bow's speed is its own, gloves give it to the character
+    f = Fake([20]); MK.estimate_rare(f"Item Class: {cls}\r\nRarity: Rare\r\nDoom Song\r\nSome Base\r\n--------\r\nItem Level: 82\r\n--------\r\n10% increased Attack Speed\r\n", IDX, f, "L", conv)
+    check([x["id"] for x in f.queries[0]["query"]["stats"][0]["filters"]] == [sid], (cls, f.queries[0]["query"]["stats"]))
 UNI = ("Item Class: Boots\r\nRarity: Unique\r\nBushwhack\r\nLizardscale Boots\r\n--------\r\n{ Unique Modifier — Speed }\n"
        "25(15-25)% increased Movement Speed\r\n{ Unique Modifier — Attribute }\n+20(10-20) to Dexterity\r\n")
 f = Fake([72, 6])
@@ -89,12 +96,13 @@ def opener(req, timeout=20):
         return Resp({"id": "q", "total": 57, "result": [f"i{k}" for k in range(10)]})
     return Resp({"result": [{"listing": {"price": {"amount": p, "currency": "chaos"},
                                          "account": ({"name": a} if a else {})}} for a, p in ROWS]})
-cl = TR.TradeClient("t", opener=opener, sleep=lambda s: None, clock=lambda: 0)
+cl = TR.TradeClient("t", opener=opener, sleep=lambda s: None, clock=iter(range(0, 10**6, 2)).__next__)
 total, ps = cl.prices(q0, "L")
 check(total == 57 and [p["amount"] for p in ps] == [1, 3, 4, 5, 6, 7], ("each seller's cheapest copy only", ps))
 check(sent[0]["query"]["filters"]["trade_filters"]["filters"]["collapse"] == {"option": "true"},
       "the search asks the site for one listing per seller")
 check(TR.price_summary([float(p["amount"]) for p in ps])["n"] == 6, "n counts sellers")
+check(TR.price_summary([1 / 33.4] * 3 + [5 / 33.4])["min"] * 33.4 > 0.99 and abs(TR.price_summary([5 / 33.4] * 5)["low"] * 33.4 - 5) < 0.01, ("a unique for 1 Exalted Orb isn't 0 Chaos", TR.price_summary([1 / 33.4] * 3 + [5 / 33.4])))
 # price fixing (Exiled Exchange 2's check): a full page of cheapest listings mostly in odd currencies
 odd = [{"amount": 1, "currency": "alch"}] * 8 + [{"amount": 1, "currency": "exalted"}] * 2
 check(TR.looks_price_fixed(odd), "mostly odd currencies on a full page: looks price-fixed")

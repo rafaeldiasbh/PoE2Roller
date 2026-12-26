@@ -35,9 +35,8 @@ def relaxed(query, need):
     q = copy.deepcopy(query)
     singles, others = _stats_of(q)
     filters = [dict(f) for f in singles]
-    for g in others:                       # an either-id group counts as one stat: keep its first id
-        if g.get("filters"):
-            filters.append(dict(g["filters"][0]))
+    for g in others:                       # a stat the site has twice with the same words: an item has one of the two, so it counts once
+        filters += [dict(f) for f in g.get("filters") or []]
     q["query"]["stats"] = [{"type": "count", "value": {"min": need}, "filters": filters}]
     return q
 
@@ -68,8 +67,8 @@ def estimate_rare(text, index, client, league, conv, pct=85):
     return best
 
 
-def unique_value(text, index, client, league, conv, pct=90):
-    """A unique's price: floor (any copy) and like yours (its stats at pct% of your rolls)."""
+def unique_value(text, index, client, league, conv, pct=90, like=True):
+    """A unique's price: floor (any copy) and like yours (its stats at pct% of your rolls). like=False: only the floor, for half the requests."""
     info = AX.parse_item(text)
     q, used, skipped = TR.build_query(text, index, pct)
     plain = copy.deepcopy(q)
@@ -80,7 +79,7 @@ def unique_value(text, index, client, league, conv, pct=90):
     out = {"name": info.get("name", ""), "floor": floor, "floor_total": t1, "like": None, "like_total": 0,
            "used": used, "query": q, "plain": plain, "values": sorted(v for v in v1 if v is not None),
            "fixed": TR.looks_price_fixed(p1)}
-    if used:
+    if used and like:
         t2, p2 = client.prices(q, league)
         v2 = _chaos_values(p2, conv)
         out["like"], out["like_total"] = TR.price_summary(v2), t2

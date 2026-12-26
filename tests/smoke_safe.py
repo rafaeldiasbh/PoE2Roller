@@ -43,22 +43,38 @@ a.sales = [{"who": "Buyer1", "item": "Thing", "price": "1 div", "left": 3, "top"
 a.shop_rows = [{"id": "x1", "new": 7, "title": "Doom Song", "status": "undercut", "reason": "", "amount": 9,
                 "currency": "chaos", "mk": None, "hours": 1, "my": 9}]
 calls = []
-for kind in (None, "chaos", "ta", "wr", "pl", "sc"):
+for kind in (None, "chaos", "ta", "wr", "pl", "sc", "bn"):
     calls.append(("start", lambda k=kind: a.start(from_hotkey=True, kind=k)))
 for name in ("test_positions", "ta_test_positions", "wr_test_positions", "pl_test_positions", "test_read",
-             "_shop_reprice", "open_wizard"):
+             "_shop_reprice", "open_wizard", "bn_read", "bn_test_positions"):
     calls.append((name, getattr(a, name)))
 calls.append(("pick_position", lambda: a.pick_position("Chaos Orb", "orb_x", "orb_y")))
 for act, _l, _w in a.HK_ACTIONS + (("kick", "", ""),):
     calls.append((f"chat {act}", lambda act=act: a._chat_action(act, from_game=True)))
+# My regex on the rollers (2026-12-22): its page is hidden here, and its Test button and runs never start anyway
+for kind in ("chaos", "ta", "wr"):
+    a.vars[f"{kind}_goal"].set("regex")
+    a.rxg[kind].set_text('"maximum life"')
+    calls.append((f"my regex test {kind}", a.rxg[kind].test))
+    calls.append((f"my regex start {kind}", lambda k=kind: a.start(from_hotkey=True, kind=k)))
+started = []
+a._countdown = lambda n, then, msg: started.append(msg)
 for name, fn in calls:
     try:
         fn()
     except Exception as e:
         print("note:", name, "raised", type(e).__name__, e)
+check(not started, ("nothing even counts down to a read or a run", started))
+a.vars["rx_saved"].set('{"Mine": {"mode": "Own", "text": "\\"maximum life\\""}}')
+a._rx_saved_refresh(select="Mine"); a._rx_load_saved()
+note = a.rx_saved_note.config.call_args.kwargs["text"]
+check("own regex" in note and "roller" not in note, ("no word of the rollers here", note))
+a._omens = {"Omen": True}
 for name, args in (("_copy_at", (1, 2, {})), ("_click_at", (1, 2, "left", {})), ("_apply_orb", (1, 2, 3, 4, {})),
-                   ("_use_chaos", ({},)), ("_send_chat", (["/hideout"],)),
-                   ("_read_result_raw", (1, 2, "", {}))):
+                   ("_use_chaos", ({},)), ("_hold_orb", ()), ("_drop_orb", (True,)), ("_send_chat", (["/hideout"],)),
+                   ("_read_result_raw", (1, 2, "", {})), ("_ctrl_click", (1, 2, {"dry_run": False})),
+                   ("_omen_switch", ("Omen", True, {"pos": {"Omen": (1, 2)}})), ("_omens_seen", ([], {})),
+                   ("_omens_off", (("DONE", "", ""), {"pos": {"Omen": (1, 2)}}))):
     try:
         getattr(a, name)(*args)
         check(False, f"{name} should refuse in Safe")
@@ -123,13 +139,13 @@ class R:
     def __exit__(s, *a): pass
     def read(s): return json.dumps(rel).encode()
 with mock.patch.object(UP, "_get", lambda url, timeout=12: R()):
-    full, safe = UP.fetch_latest_release(), UP.fetch_latest_release(edition="safe")
+    full, safe = UP.fetch_latest_release(platform="win32"), UP.fetch_latest_release(edition="safe", platform="win32")
 check(full["exe_url"].endswith("/PoE2Roller.exe") and full["zip_url"].endswith("/PoE2Roller-9.9.9.zip"), full)
 check(safe["exe_url"].endswith("/PoE2Roller-Safe.exe") and safe["zip_url"].endswith("/PoE2Roller-Safe-9.9.9.zip")
       and safe["zip_sha"].endswith("Safe-9.9.9.zip.sha256"), safe)
 rel["assets"] = rel["assets"][:4]                     # an older release with only the full files
 with mock.patch.object(UP, "_get", lambda url, timeout=12: R()):
-    old = UP.fetch_latest_release(edition="safe")
+    old = UP.fetch_latest_release(edition="safe", platform="win32")
 check(old["exe_url"] is None and old["zip_url"] is None, "Safe never falls back to the full files")
 
 # the Safe release zip (from the committed files)

@@ -13,7 +13,7 @@ class Var:
     def set(self,x): self.v=x
     def trace_add(self,*a): pass
 tk=types.ModuleType("tkinter"); ttk=types.ModuleType("tkinter.ttk")
-for n in ("Frame","Label","Canvas","Text","Toplevel","Listbox","Button"): setattr(tk,n,W)
+for n in ("Frame","Label","Canvas","Text","Toplevel","Listbox","Button","Entry"): setattr(tk,n,W)
 tk.Toplevel=type("Top",(W,),{})
 tk.Tk=W
 for n in ("BooleanVar","IntVar","DoubleVar","StringVar"): setattr(tk,n,Var)
@@ -51,7 +51,8 @@ NAME={v:k for k,v in POS.items()}
 
 class Game:
     """A rough PoE2: the item under POS['Item']; right-click a stack picks it up, left-click on the item uses it.
-    Omens are toggled by right-click and used up by the next Exalted. adds: the mods new rolls bring, in order.
+    Omens are toggled by right-click, the next Exalted uses one up and the rest of the stack stays on (tried in the
+    game, 23 Dec 2026). adds: the mods new rolls bring, in order.
     broke: the game ignores every use (out of currency)."""
     def __init__(s, rarity="Normal", mods=(), adds=(), broke=False, frac=()):
         s.rarity=rarity; s.mods=list(mods); s.adds=list(adds); s.held=None; s.omen=None; s.uses=[]
@@ -84,7 +85,7 @@ class Game:
         elif cur=="Regal Orb": s.rarity="Rare"; s.mods.append(s.roll())
         elif cur=="Exalted Orb":
             side="Prefix" if s.omen=="Omen of Sinistral Exaltation" else None
-            s.omen=None; s.mods.append(s.roll(side))
+            s.omens-=bool(s.omen); s.omen=s.omen if s.omens>0 else None; s.mods.append(s.roll(side))
         elif cur=="Chaos Orb":
             s.mods.remove(free[-1]); s.mods.append(s.roll())
         elif cur=="Orb of Annulment": s.mods.remove(free[-1])
@@ -94,13 +95,15 @@ class Game:
         n=NAME.get(at)
         if n=="Item": clip["t"]=s.text()
         elif n and n.startswith("Omen") and s.omens>0:
-            clip["t"]="Item Class: Omen\nRarity: Currency\n"+n+"\n--------\nStack Size: 3/10\n"
+            clip["t"]="Item Class: Omen\nRarity: Currency\n"+n+"\n--------\nStack Size: %d/99\n"%s.omens
         elif n and not n.startswith("Omen") and s.orbs>0:
             clip["t"]="Item Class: Stackable Currency\nRarity: Currency\n"+n+"\n--------\nStack Size: 20/20\n"
 GAME=Game()
 import poe2_roller as m
+import tempfile; m.DATA_DIR = tempfile.mkdtemp(); m.CONFIG_FILE = os.path.join(m.DATA_DIR, "config.json")   # its own settings: tests run side by side
 TL=m.TL
 m.time.sleep=lambda s: None
+m.game_at=lambda x,y: True; m.screen_part=lambda x,y,half: None     # on Windows these look at the real screen
 a=m.App(); a._sleep=lambda ms: None
 import tempfile, poe2_craftlog as CL
 LOGDIR=tempfile.mkdtemp(prefix="p2r-log-")
@@ -154,8 +157,9 @@ check(any(x[0]=="log" and "skipped" in x[1] for x in msgs), "the skip is logged"
 # 3. omen is activated right before the orb
 d,_=run(Game("Rare",[P1,S1,S2],adds=[S3,HIT]),[S("Exalted",omen="Sinistral Exaltation (prefix)")])
 clicks=[(x[1],NAME.get(x[2])) for x in actions if x[0]=="click"]
-check(d[1]=="MATCH FOUND" and clicks==[("right","Omen of Sinistral Exaltation"),("right","Exalted Orb"),("left","Item")],
-      "omen right-click, then orb, then item")
+check(d[1]=="MATCH FOUND" and clicks==[("right","Omen of Sinistral Exaltation"),("right","Exalted Orb"),("left","Item"),
+      ("right","Omen of Sinistral Exaltation")] and GAME.omen is None,
+      "omen right-click, then orb, then item, and the rest of the omens off again")
 # 3b. out of omens: stops before the orb
 g=Game("Rare",[P1,S1,S2],adds=[S3,HIT]); g.omens=0
 d,_=run(g,[S("Exalted",omen="Sinistral Exaltation (prefix)")])
@@ -260,4 +264,13 @@ check(not any(x[0]=="click" for x in actions), "scanner never clicks")
 check("3 item(s)" in done[3] and "1 keeper" in done[3], "scan summary")
 msgs=scan([(0,0)],cls="Rings")
 check(not [x[1] for x in msgs if x[0]=="sc_row"][0]["keep"], "item type filter")
+# full cells must not look empty because something else has Ctrl+Alt+C (a player's report, 25 Dec 2026; the slow games are in smoke_bench_runs.py)
+APP=sys.modules["poe2_roller"]; real=APP.send_copy; a._plain_copy=None; APP.KY.copy_taken=lambda: False; APP.VO.game_in_front=lambda: True
+APP.send_copy=lambda hold=0, plain=False: GAME.copy(mouse["at"]) if plain else None
+msgs=scan([(1,3),(0,0),(0,1),(0,2),(0,3)])
+check(len([x for x in msgs if x[0]=="sc_row"])==3 and any(x[0]=="log" and "Ctrl+C" in x[1] for x in msgs), "found out by trying the other keys")
+APP.send_copy=real; a._plain_copy=None
+msgs=scan([(4,4),(4,5)]); done=[x for x in msgs if x[0]=="sc_done"][0]
+check(done[1]=="NO ITEMS" and all(w in done[3] for w in ("2 cell(s)","right tab","in front","top-left")), "nothing at all: it says what it can be")
+check(any(x[0]=="log" and "administrator" in x[1] for x in msgs), "and what else, in the log")
 print(f"{len(ok)} checks passed")

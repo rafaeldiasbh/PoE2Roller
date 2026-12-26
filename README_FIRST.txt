@@ -53,6 +53,10 @@ Chaos spam
   Picks the stats you want (T1, or T1 or T2), then right-clicks your Chaos Orbs and left-clicks
   the item until the stats land or a limit is hit. Shows the expected cost from live poe.ninja
   prices. Set the orb and item positions with the Pick buttons first.
+  "Keep the orb in hand (hold Shift)" right-clicks the orb once instead of every time, which is
+  faster. Leave it off if you have a skill on Shift.
+  "My regex" (also on Transmute & Augment and the Waystone roller): paste a search you already use in
+  the game and it rolls until the item matches that. It lists the stats it recognizes and the odds.
 
 Transmute & Augment
   Turns normal bases magic (one item, your inventory, a stash tab or a quad tab) until one has
@@ -61,8 +65,9 @@ Transmute & Augment
 Craft planner
   Pick the stats you want: it finds the cheapest, safest and simplest routes, with chances and
   costs (estimates), and writes the craft step by step. "Live helper" reads your item once each
-  time you press F6 (Safe edition: copy the item with Ctrl+Alt+C first, then press F6) and says
-  the next orb. A finished craft shows a luck card you can copy to Discord. "Loot filter" makes a
+  time you press F6 and says the next orb. Safe edition: Ctrl+Alt+C on the item is enough, the
+  result is said out loud, an orb or omen you copy is checked before you use it, and "Copy search
+  text" lets the item light up in your stash when a stat you need lands. A finished craft shows a luck card you can copy to Discord. "Loot filter" makes a
   copy of your filter that shows the base you craft on in big text.
 
 Custom route (full edition)
@@ -79,6 +84,13 @@ Search regex
 Waystone roller
   Rolls waystones or tablets with Chaos Orbs until they have the mods you picked on the Search
   regex tab and none you avoid.
+
+Forgemaster's Bench (full edition)
+  Puts three of the same in the bench and takes the new one out. Open the bench in the game, mark the
+  inventory cells that hold your items and press "Read items": it lists every three and what comes
+  out. Nothing is clicked yet. Click a row to leave it out, then press Start. Items that match your
+  KEEP search never go in. "Use new items again" identifies each new item with a Scroll of Wisdom,
+  keeps what matches your search and puts the rest back in until no three are left.
 
 Stash scanner
   Pick the top-left and bottom-right cells of your inventory or stash tab, choose the cells, press
@@ -123,6 +135,10 @@ Hotkeys
   craft odds key works in both editions.
 
 Settings
+  Clicking and reading: every wait of a run, in milliseconds. If the game misses clicks or items can't
+  be read, try larger numbers. A run starts with the first number of "Wait after each click"; when the
+  game misses a click it tries again and waits longer, up to the second number, and the log says which
+  wait worked. "Normal waits" puts them all back.
   Craft log: every orb a run uses goes into craft_rolls.csv / craft_runs.csv in the program's data
   folder; the table shows what your crafts really cost per finished item next to the estimate.
   Alerts: a sound, a Windows notification and/or a Discord message (paste a webhook URL) when a roll

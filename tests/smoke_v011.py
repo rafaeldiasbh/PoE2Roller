@@ -13,8 +13,8 @@ def check(c, msg):
     ok += 1
 # sidebar: every page is listed in a known section, in build order
 names = [a.tabs.tab(i, "text") for i in range(a.tabs.index("end"))]
-check(names[0] == "Home" and names[1:8] == ["Chaos spam", "Transmute & Augment", "Craft planner", "Custom route", "Search regex",
-                    "Waystone roller", "Stash scanner"], names)
+check(names[0] == "Home" and names[1:9] == ["Chaos spam", "Transmute & Augment", "Craft planner", "Custom route", "Search regex",
+                    "Waystone roller", "Forgemaster's Bench", "Stash scanner"], names)
 for gone in ("Profit finder", "Craft queue", "Stash tools"):
     check(gone not in names and gone not in m.NAV_PAGES, f"{gone} removed (2026-12-20)")
 for n in names:
@@ -23,7 +23,8 @@ check(names[a.check_tab_index] == "Item check", "check tab index")
 for want in ("Prices", "Net worth", "Sales", "Map tracker", "Hotkeys", "Settings"):
     check(want in names, want)
 # price lines
-a.book.cpd, a.book.epc = 25.0, 6.0
+a.book.cpd, a.book.epc, a.book.when = 25.0, 6.0, 1.0
+a.vars["chaos_per_div"].set("25"); a.vars["ex_per_chaos"].set("6")      # what _sync_prices does with a book just fetched
 t, h, c, l = a._mk_lines({"kind": "exchange", "name": "Chaos Orb", "each_div": 0.04, "stack": 20, "total_div": 0.8})
 check(h == "120 Ex" and "Stack of 20" in l[0], (h, l))
 t, h, c, l = a._mk_lines({"kind": "unique", "name": "Bushwhack", "floor": {"min": 10, "low": 12, "median": 15, "n": 9},
@@ -48,6 +49,10 @@ check(any(x.startswith("⚠") and "price-fixed" in x for x in l[:4]), ("price-fi
 t, h, c, l = a._mk_lines({"kind": "unique", "name": "B", "floor": {"min": 10, "low": 12, "median": 15, "n": 2},
                            "floor_total": 2, "like": None, "like_total": 0, "used": [], "fixed": True})
 check(c == m.ORANGE and any("Only 2 sellers" in x for x in l) and any(x.startswith("⚠") for x in l[:4]), (c, l))
+uni_ = lambda **k: a._mk_lines(dict({"kind": "unique", "name": "B", "floor": None, "floor_total": 0, "like": None, "like_total": 0, "used": ["x"], "fixed": False}, **k))
+check(uni_()[1:] == ("Not listed", "#e0a050", ["Nobody is selling one right now."]) and uni_(floor_total=7)[1:] == ("No price", "#e0a050", ["7 are listed, but at no price that can be read."]), (uni_(), uni_(floor_total=7)))
+floor_ = {"min": 10, "low": 12, "median": 15, "n": 9}
+check("None listed with rolls as good as yours." in uni_(floor=floor_)[3] and "3 with rolls as good as yours, but at no price that can be read." in uni_(floor=floor_, like_total=3)[3], uni_(floor=floor_, like_total=3))
 # the planner's market check names sellers too
 a._pl_market_show("L", "Vile Robe", 30, {"low": 5.0, "min": 4.0, "n": 2}, 12, {"low": 50.0, "min": 40.0, "n": 9}, [],
                   fixed=True)
@@ -61,6 +66,10 @@ a._pl_market_show("L", "Vile Robe", 30, {"low": 5.0, "min": 4.0, "n": 2}, 12, {"
 txt = a.pl_market_lbl.config.call_args_list[-1][1]["text"]; fg = a.pl_market_lbl.config.call_args_list[-1][1]["fg"]
 check(a.vars["pl_base_price"].get() == "" and a.vars["pl_sell_price"].get() == "" and "not filled in" in txt.lower()
       and fg == m.ORANGE, (txt, fg, a.vars["pl_sell_price"].get()))
+a._pl_market_show("L", "Vile Robe", 30, {"low": 0.0299, "min": 0.0299, "n": 10}, 12, {"low": 0.4, "min": 0.25, "n": 9}, [])
+said_ = str(a.pl_market_lbl.config.call_args[1].get("text")); check("0.03 Chaos (cheapest 0.03, 10 sellers)" in said_ and "0.4 Chaos (cheapest 0.25, 9 sellers)" in said_ and "0.0 " not in said_, ("1 Exalted Orb isn't 0 Chaos", said_))
+a._pl_market_show("L", "Vile Robe", 30, None, 0, None, [])
+said_ = str(a.pl_market_lbl.config.call_args[1].get("text")); check("no price that can be read, 30 listed" in said_ and "Finished item: nobody sells it" in said_, said_)
 a._pl_market_show("L", "Vile Robe", 30, {"low": 5.0, "min": 4.0, "n": 6}, 12, {"low": 50.0, "min": 40.0, "n": 9}, [])
 check(a.vars["pl_base_price"].get() == "5" and a.vars["pl_sell_price"].get() == "50", "enough sellers: filled in")
 # held back: an old Sells for is cleared (it would still set the profit); a base price is kept and named
@@ -117,7 +126,7 @@ rows = [("A", [{"kind": "Transmutation"}], {"p": 0.5, "finished_div": 2.0, "miss
 a.pl_best_tree.get_children.return_value = ("i1",)
 a._pl_best_show(rows)
 order = [c.kwargs["values"][0] if c.kwargs else c.args[2]["values"][0] for c in a.pl_best_tree.insert.call_args_list[-3:]]
-check(order == ["B", "A", "C"], order)
+check(order == ["A", "B", "C"], (order, "B costs less only because a price is missing"))
 # auto-calibration on the owner's screen size: measured values come back exactly
 a.cal_screen = (3440, 1440)
 a.vars["calib_ui"].set(100); a.vars["est_chaos_tier"].set("Orb"); a.vars["ta_trans_tier"].set("Greater")
@@ -166,22 +175,39 @@ BOOT = "Item Class: Boots\r\nRarity: Rare\r\nX\r\nLuxurious Slippers\r\n--------
 a.check_text(BOOT)
 vt = a.vs_title.config.call_args_list[-1][1]["text"]
 check("Against your Boots" in vt and "1 better" in vt, vt)
-# languages (word lists from the real French/German trade data, 2026-12-17)
-import json as _j, poe2_lang as LN
-FX = _j.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "lang_fixture.json"), encoding="utf-8"))
-tr = LN.Translator(FX["fr"]["maps"])
-FR = "Classe d'objet: Bottes\nRareté: Rare\nPas Sombres\nSouliers luxueux\n--------\nNiveau de l'objet: 80\n--------\n+60 de Vie maximale\n+30% à la Résistance au feu\n25% d'Augmentation de la Vitesse de déplacement"
-out = tr.translate(FR)
-check("Rarity: Rare" in out and "Item Level: 80" in out and "+60 to maximum Life" in out and "+30% to Fire Resistance" in out
-      and "25% increased Movement Speed" in out and "Pas Sombres" in out, out)
-check(tr.translate("Item Class: Boots\nRarity: Rare") == "Item Class: Boots\nRarity: Rare", "English unchanged")
-de = LN.Translator(FX["de"]["maps"], {"Stiefel": "Boots"})
-check(de.translate("Gegenstandsklasse: Stiefel\nSeltenheit: Magisch\nX\n--------\nFügt Angriffen 5 bis 10 physischen Schaden hinzu")
-      .endswith("Adds 5 to 10 Physical Damage to Attacks") and "Item Class: Boots" in de.translate("Gegenstandsklasse: Stiefel\nSeltenheit: Selten"), "german + learned type")
-a.translator = tr
+# languages: the reading itself is in tests/smoke_lang.py
+import poe2_lang as LN
+FR = "Classe d'objet: Bottes\nRareté: Rare\nPas Sombres\nSouliers inconnus\n--------\nNiveau de l'objet: 80\n--------\n+60 de Vie maximale\n+30% à la Résistance au feu"
 a.check_text(a._tr(FR))
-q = [c for c in a.chk_teach.winfo_children.return_value] if hasattr(a.chk_teach.winfo_children, "return_value") else []
-a._lang_teach("Bottes", "Boots")
-check(a._lang_learned() == {"Bottes": "Boots"} and "Item Class: Boots" in a.chk_text, a.chk_text[:40])
-a.translator = None
+check("Rarity: Rare" in a.chk_text and "Item Level: 80" in a.chk_text and "+60 to maximum Life" in a.chk_text and "+30% to Fire Resistance" in a.chk_text and "Pas Sombres" in a.chk_text, a.chk_text)
+a._lang_teach("Bottes", "Boots")                   # an item type the lists don't have: the player says it once
+check(a._lang_learned() == {"Bottes": "Boots"} and "Item Class: Boots" in a.chk_text and "Item Class: Boots" in a._tr(FR), a.chk_text[:40])
+# which language is a copied item in? The words are the game's (the same in every copied item: second line)
+for lang, first, second in (("English", "Item Class: Boots", "Rarity: Rare"), ("Русский", "Класс предмета: Сапоги", "Редкость: Редкий"),
+                            ("Français", "Classe d'objet: Bottes", "Rareté: Rare"), ("Deutsch", "Gegenstandsklasse: Stiefel", "Seltenheit: Selten"),
+                            ("Español", "Clase de objeto: Botas", "Rareza: Raro"), ("Português", "Classe do Item: Botas", "Raridade: Raro"),
+                            ("日本語", "アイテムクラス: 靴", "レアリティ: レア"), ("한국어", "아이템 종류: 장화", "아이템 희귀도: 희귀"),
+                            ("繁體中文", "物品種類: 鞋子", "稀有度: 稀有"), ("ไทย", "ชนิดไอเทม: รองเท้า", "ความหายาก: แรร์")):
+    for nl in ("\n", "\r\n"):
+        item = nl.join((first, second, "X", "Y", "--------", "Z: 80"))
+        check(LN.item_language(item) == lang, (lang, LN.item_language(item)))
+        check(LN.item_language(nl.join(("You cannot use this item. Its stats will be ignored", "--------", item))) == lang, ("a line above it", lang))
+check(LN.item_language("Ein Gegenstand: X\nQualität: Y\nX\n--------\nZ") == "", "no item we know")
+for t in ("", None, "hello", "Rarity", "poe2roller-wait-1", "\"Item Rarity: +45%\"", "--------"):
+    check(LN.item_language(t) == "", t)
+# a run with the game in another language: it can't tell a hit there, so it says why it doesn't start (it said "Check the Item position")
+import poe2_roller as _m
+copied = {}
+_paste, _copy, _send = _m.pyperclip.paste, _m.pyperclip.copy, _m.send_copy
+_m.pyperclip.paste, _m.pyperclip.copy = lambda: copied["t"], lambda t: copied.update(t=t)
+try:
+    LN._made["Русский"] = None                      # its word list isn't there: it says so
+    for item, words in (("Класс предмета: Амулеты\r\nРедкость: Редкий\r\nX\r\nY\r\n--------\r\n+3", ("Русский", "missing")), ("", ("Check the Item position",))):
+        _m.send_copy = lambda *h: item and copied.update(t=item)
+        cfg = dict(item_x=1, item_y=2, copy_ms=0, action_ms=0, verify_ms=0, need=1, dry_run=False)
+        check(a._copy_item(cfg) == "" and all(w in a._cant_read() for w in words), (item[:20], a._cant_read()))
+    _m.send_copy = lambda *h: copied.update(t="Item Class: Boots\nRarity: Rare\nX\nY\n--------\n")
+    check(a._copy_item(cfg).startswith("Item Class: Boots") and "language" not in a._cant_read(), "English again: nothing left of the warning")
+finally:
+    _m.pyperclip.paste, _m.pyperclip.copy, _m.send_copy = _paste, _copy, _send
 print(f"{ok} checks passed")

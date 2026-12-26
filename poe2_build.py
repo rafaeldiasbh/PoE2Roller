@@ -7,6 +7,8 @@ import re
 import xml.etree.ElementTree as ET
 import zlib
 
+from poe2_trade import WEAPON_CLASSES
+
 SLOT_FOR_CLASS = {"Boots": ["Boots"], "Gloves": ["Gloves"], "Helmets": ["Helmet"], "Body Armours": ["Body Armour"],
                   "Belts": ["Belt"], "Amulets": ["Amulet"], "Rings": ["Ring 1", "Ring 2"],
                   "Shields": ["Weapon 2"], "Tower Shields": ["Weapon 2"], "Crest Shields": ["Weapon 2"],
@@ -54,7 +56,8 @@ class Build:
         root = ET.fromstring(decode(code))
         b = root.find("Build")
         self.level = int((b.get("level") if b is not None else 0) or 0)
-        self.cls = (b.get("ascendClassName") or b.get("className") or "") if b is not None else ""
+        names = [b.get("ascendClassName"), b.get("className")] if b is not None else []
+        self.cls = next((n for n in names if n and n not in ("None", "nil")), "")       # "None": no ascendancy yet
         self.stats = {}
         if b is not None:
             for ps in b.findall("PlayerStat"):
@@ -78,11 +81,17 @@ class Build:
     def item_name(self, slot):
         t = self.slots.get(slot, "")
         lines = [l.strip() for l in t.splitlines() if l.strip()]
+        if len(lines) > 2 and re.match(r"Unique ID:|Item Level:|Quality:|LevelReq:|Implicits:", lines[2]):
+            return lines[1]                               # magic and normal items: the name has the base in it
         return " · ".join(lines[1:3]) if len(lines) > 2 else (lines[1] if len(lines) > 1 else "")
 
     def slots_for(self, item_class):
         return [s for s in SLOT_FOR_CLASS.get(item_class, []) if s in self.slots] or (
-            ["Weapon 1"] if "Weapon 1" in self.slots and item_class not in SLOT_FOR_CLASS else [])
+            ["Weapon 1"] if "Weapon 1" in self.slots and item_class in WEAPON_CLASSES else [])
+
+    def wears(self, item_class):
+        """Is this a kind of item for the build? A jewel is, too: its places are in the tree, the engine finds them."""
+        return item_class == "Jewels" or bool(self.slots_for(item_class))
 
 
 def _stats(lines):

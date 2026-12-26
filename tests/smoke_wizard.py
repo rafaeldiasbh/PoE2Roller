@@ -12,7 +12,7 @@ class Var:
     def set(self,x): self.v=x
     def trace_add(self,*a): pass
 tk=types.ModuleType("tkinter"); ttk=types.ModuleType("tkinter.ttk")
-for n in ("Frame","Label","Canvas","Text","Toplevel","Listbox","Button"): setattr(tk,n,W)
+for n in ("Frame","Label","Canvas","Text","Toplevel","Listbox","Button","Entry"): setattr(tk,n,W)
 tk.Toplevel=type("Top",(W,),{})
 tk.Tk=W
 for n in ("BooleanVar","IntVar","DoubleVar","StringVar"): setattr(tk,n,Var)
@@ -36,6 +36,7 @@ sys.modules.update({"pyautogui":pg,"pyperclip":pc,"pynput":pn,"pynput.keyboard":
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 GAME=None
 import poe2_roller as m
+import tempfile; m.DATA_DIR = tempfile.mkdtemp(); m.CONFIG_FILE = os.path.join(m.DATA_DIR, "config.json")   # its own settings: tests run side by side
 a=m.App()
 a.clog.enabled = False   # tests never write a craft log
 ok=[]
@@ -49,6 +50,12 @@ w.where.set("quad")
 check([s[2] for s in w.plan()][-2:]==["quad_x1","quad_x2"], "trans/aug quad: grid corners")
 w.tool.set("wr"); w.where.set("single"); a.vars["wr_use_alch"].set(True); a.vars["wr_use_exalt"].set(False)
 check([s[0] for s in w.plan()]==["Alchemy Orb","Chaos Orb","Item"], "waystones: alch, chaos, item")
+w.tool.set("bn"); a.vars["bn_again"].set(False)
+check([s[2] for s in w.plan()]==["bn_slot1_x","bn_slot3_x","bn_btn_x","bn_out_x","inventory_x1","inventory_x2"], "bench: slots, button, new item, grid")
+a.vars["bn_again"].set(True)
+check([s[0] for s in w.plan()][4]=="Scroll of Wisdom", "and the scrolls when new items are used again")
+mode=a.vars["wr_mode"].get(); w.where.set("quad"); w._start()
+check(a.vars["wr_mode"].get()==mode and w.steps[0][2]=="bn_slot1_x", "the Waystone roller's own choice stays")
 # capture: the mouse position goes into the right keys, then the next step
 w.tool.set("chaos"); w._start()
 m.pyautogui.position=lambda: (1234, 567)
